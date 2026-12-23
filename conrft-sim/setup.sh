@@ -31,7 +31,7 @@ python3 "$HERE/apply_patches.py" conrft
 
 # 3. Add the simulated task to ConRFT's experiment registry.
 cp -r "$HERE/experiments/sim_pick_cube" conrft/examples/experiments/
-cp "$HERE/../hilserl/experiments/sim_pick_cube/sim_env.py" conrft/examples/experiments/sim_pick_cube/
+cp "$HERE/../hilserl/experiments/sim_pick_cube/"{sim_env,perturbations}.py conrft/examples/experiments/sim_pick_cube/
 cp "$HERE/mappings.py" conrft/examples/experiments/mappings.py
 cp "$HERE/test_sim_env.py" "$HERE/tools/tiny_octo_smoke.py" conrft/examples/
 cp "$HERE"/run_*.sh conrft/examples/experiments/sim_pick_cube/

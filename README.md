@@ -18,18 +18,20 @@ copy my task in, so nothing upstream is vendored here.
 | Path | What it is |
 |---|---|
 | `hilserl/setup.sh` | Clones `rail-berkeley/hil-serl` @ `c32939b` and `rail-berkeley/serl` @ `1fa2af7` (for `franka_sim`), applies `mappings.patch`, copies the task in, runs `install.sh` |
-| `hilserl/experiments/sim_pick_cube/` | The task for HIL-SERL: `sim_env.py` (env, scripted expert, intervention and gripper-penalty wrappers, episode CSV log), `config.py`, `run_*.sh` |
+| `hilserl/experiments/sim_pick_cube/` | The task for HIL-SERL: `sim_env.py` (env, scripted expert, intervention and gripper-penalty wrappers, episode CSV log), `perturbations.py` (changed conditions for the robustness test), `config.py`, `run_*.sh` |
 | `hilserl/mappings.patch` | Registers `sim_pick_cube`; makes the real-robot configs optional (they need `franka_env`) |
 | `hilserl/install.sh`, `requirements-hilserl.txt` | Python 3.10 venv: jax 0.4.20 (CUDA 11), cuDNN 8.9.6.50, HIL-SERL's `serl_launcher`, `franka_sim` |
 | `hilserl/smoke_test.sh` | Runs learner + actor together and stops after N env steps or N minutes |
 | `hilserl/run_training.sh` | Resumable training: learner + actor, checkpoints and buffer dumps pruned and copied to a sync folder (e.g. Google Drive); re-running it continues from the latest checkpoint |
 | `hilserl/record_video.py` | MP4 of a checkpoint's policy (or the scripted expert): 640x480 front view next to the policy's 128 px wrist camera, with episode, step and success overlaid |
-| `hilserl/evaluate.py` | Evaluates a checkpoint without expert help on fixed evaluation cubes: sampled actions and the policy's mode, results as JSON |
-| `hilserl/experiment_queue.py`, `make_demo_set.py` | Runs a list of experiments (settings that differ from run 2) one after another with training, evaluation, `DONE` markers and resume; builds nested demo sets; `summarize()` makes the comparison table (Wilson 95% CIs) and overlaid learning curves |
+| `hilserl/evaluate.py` | Evaluates a checkpoint without expert help on fixed evaluation cubes: sampled actions and the policy's mode, results as JSON; `--perturbations` tests it under changed conditions instead |
+| `hilserl/experiment_queue.py`, `make_demo_set.py` | Runs a list of experiments (settings that differ from run 2) one after another with training, evaluation, `DONE` markers and resume; builds nested demo sets; `summarize()` makes the comparison table (Wilson 95% CIs) and overlaid learning curves; `run_robustness()` tests finished policies without training |
+| `hilserl/report-runs/` | Colab notebook for the takeover-timing study: no help, help at random times, help when the robot is stuck, on a harder peg task |
 | `hilserl/HILSERL_sim_colab.ipynb` | The whole HIL-SERL pipeline on Colab (L4/A100 recommended), with the run kept in Google Drive so a disconnect only costs the steps since the last checkpoint |
 | `conrft-sim/` | ConRFT (Octo-small backbone) on the shared task: `setup.sh` (pinned clones, `apply_patches.py`), resumable `run_conrft.sh`, `evaluate_conrft.py`, `octo_test.sh` and a Colab notebook. See `conrft-sim/README.md` |
-| `conrft-sim/report-runs/` | Colab notebooks for the follow-up ConRFT runs: online BC off, HG-DAgger, SFT start, no takeovers, and their extra seeds |
-| `report/` | `Report_analysis_colab.ipynb` (CPU runtime) and `report_analysis.py`: tables with confidence intervals, learning speed and figures from all finished runs in Google Drive |
+| `conrft-sim/report-runs/` | Colab notebooks for the follow-up ConRFT runs: online BC off, HG-DAgger, SFT start, no takeovers, and their extra seeds; a scrambled Octo (no pretraining); takeover timing |
+| `conrft-sim/octo_probe.py` | How well the cube or hole position can be read off Octo's embedding, pretrained vs scrambled |
+| `report/` | `Report_analysis_colab.ipynb` (CPU runtime) and `report_analysis.py`: tables with confidence intervals, learning speed and figures from all finished runs in Google Drive. `Robustness_test_colab.ipynb` (GPU): the trained policies of both methods under changed light, camera, colors, action noise, a jumping target and new start positions |
 | `hilserl/cube_positions_from_demos.py` | Recovers each demo's cube position (run 2's demos predate seeded cubes), so ConRFT's demos can use the same 20 cubes |
 
 ## Quickstart: HIL-SERL
@@ -65,12 +67,13 @@ Experiment settings (defaults = run 2): `HILSERL_SIM_SEED` (42; cube positions, 
 area, limited by the front camera's view and by the arm not reaching cubes right in front of its base),
 `HILSERL_SIM_DISCOUNT` (0.97), `HILSERL_SIM_CTA_RATIO` (2), `HILSERL_SIM_ENCODER` (`resnet-pretrained` |
 `resnet`), `HILSERL_SIM_EXPERT_NOISE` (0.1), `HILSERL_SIM_TAKEOVER_STEPS` (0 = to the end of the episode),
+`HILSERL_SIM_TAKEOVER_WHEN` (`random` step | `stuck`: no progress for 10 steps),
 `HILSERL_SIM_LIFT_HEIGHT` (0.1), `HILSERL_SIM_MAX_EPISODE_STEPS` (100). In the notebook they are cell 1
 settings, or per-entry overrides in the experiment queue (cell 9).
 
 `HILSERL_SIM_TASK` (`pick_cube`) selects the task; both methods share it. `peg_insert` mirrors
 HIL-SERL's pregrasped insertion tasks: a 20 x 20 mm peg held in the gripper goes 20 mm into a 22 x 22 mm
-hole whose position changes each episode (x 0.45–0.55 m, y ±0.10 m). Actions move at most 2 cm, the
+hole whose position changes each episode (x 0.45–0.55 m, y ±0.10 m; `wide`: x 0.40–0.60 m, y ±0.20 m). Actions move at most 2 cm, the
 grasp entry has no effect, and 0.1 s of simulated time passes per step. It records its own demos, with
 expert noise 0.05.
 

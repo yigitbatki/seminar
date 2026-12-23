@@ -6,6 +6,9 @@ writes the results as JSON.
 
 usage (with the hil-serl venv active):
   python evaluate.py --ckpt_dir RUN/ckpt [--step N] [--episodes 100] [--out results.json]
+With --perturbations light,push,... it instead runs the sampled-action episodes once per perturbation
+(experiments/sim_pick_cube/perturbations.py) and writes <out>/<perturbation>.json, --out being a folder;
+files that exist are skipped.
 The task settings (cube range, lift height, episode length, ...) come from the same
 HILSERL_SIM_* environment variables as training.
 """
@@ -29,6 +32,7 @@ parser.add_argument("--episodes", type=int, default=100)
 parser.add_argument("--modes", default="stochastic,deterministic")
 parser.add_argument("--eval_seed", type=int, default=1000, help="cube positions; same for every run")
 parser.add_argument("--out", default="results.json")
+parser.add_argument("--perturbations", default="", help="comma-separated robustness tests, 'all' for every one")
 parser.add_argument("--workdir", default=os.environ.get("WORKDIR", os.path.expanduser("~/hilserl-work")))
 args = parser.parse_args()
 os.environ["HILSERL_SIM_SEED"] = str(args.eval_seed)
@@ -63,11 +67,13 @@ step = args.step or max(steps)
 agent = agent.replace(state=checkpoints.restore_checkpoint(ckpt_dir, agent.state, step=step))
 print(f"loaded {ckpt_dir}/checkpoint_{step}", flush=True)
 
-results = {"checkpoint_step": step, "eval_seed": args.eval_seed, "episodes": args.episodes,
-           "cube_range": os.environ.get("HILSERL_SIM_CUBE_RANGE", "default"),
-           "task": os.environ.get("HILSERL_SIM_TASK", "pick_cube")}
-for mode in args.modes.split(","):
-    env.unwrapped._cube_rng_state = np.random.RandomState(args.eval_seed).get_state()  # same cubes per mode
+about = {"checkpoint_step": step, "eval_seed": args.eval_seed, "episodes": args.episodes,
+         "cube_range": os.environ.get("HILSERL_SIM_CUBE_RANGE", "default"),
+         "task": os.environ.get("HILSERL_SIM_TASK", "pick_cube")}
+
+
+def run_episodes(env, mode):
+    """Success and length of every evaluation episode; prints a summary under the name of mode."""
     rng = jax.random.PRNGKey(args.eval_seed)
     lengths, succeeded, t0 = [], [], time.time()
     for ep in range(args.episodes):
@@ -83,7 +89,7 @@ for mode in args.modes.split(","):
         lengths.append(t)
         succeeded.append(bool(info["succeed"]))
     k = sum(succeeded)
-    results[mode] = {
+    result = {
         "successes": k,
         "success_rate": k / args.episodes,
         "mean_steps_to_success": float(np.mean([l for l, s in zip(lengths, succeeded) if s])) if k else None,
@@ -91,10 +97,33 @@ for mode in args.modes.split(","):
         "succeeded": succeeded,
     }
     print(f"{mode}: {k}/{args.episodes} successes, mean steps to success "
-          f"{results[mode]['mean_steps_to_success']}, {time.time() - t0:.0f}s", flush=True)
+          f"{result['mean_steps_to_success']}, {time.time() - t0:.0f}s", flush=True)
+    return result
 
-os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-with open(args.out, "w") as f:
-    json.dump(results, f, indent=1)
-print("saved", args.out, flush=True)
+
+def save(results, path):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        json.dump(results, f, indent=1)
+    os.replace(path + ".tmp", path)
+    print("saved", path, flush=True)
+
+
+if args.perturbations:
+    from experiments.sim_pick_cube.perturbations import PERTURBATIONS, PerturbedEnv
+    for name in PERTURBATIONS if args.perturbations == "all" else args.perturbations.split(","):
+        path = f"{args.out}/{name}.json"
+        if os.path.exists(path):
+            print(f"{path} exists, skipping", flush=True)
+            continue
+        print(f"perturbation {name}", flush=True)
+        perturbed = PerturbedEnv(env, name, seed=args.eval_seed)
+        save({**about, "perturbation": name, "stochastic": run_episodes(perturbed, "stochastic")}, path)
+        perturbed.close_perturbation()
+else:
+    results = dict(about)
+    for mode in args.modes.split(","):
+        env.unwrapped._cube_rng_state = np.random.RandomState(args.eval_seed).get_state()  # same cubes per mode
+        results[mode] = run_episodes(env, mode)
+    save(results, args.out)
 os._exit(0)  # skip MuJoCo's noisy EGL cleanup at exit

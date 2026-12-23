@@ -1,7 +1,8 @@
 """Tables and figures for the technical report, from the finished runs' logs (no GPU needed).
 
 Reads <DRIVE_ROOT>/<run>/{results.json, settings.json, logs/episodes.csv} of the runs listed in
-GROUPS. Runs that do not exist yet are skipped, so the script can be re-run after every new seed.
+GROUPS, and <DRIVE_ROOT>/robustness/<run>/<perturbation>.json of the robustness tests.
+Whatever does not exist yet is skipped, so the script can be re-run after every new run.
 
 usage: python report_analysis.py DRIVE_ROOT OUT_DIR
 
@@ -9,13 +10,16 @@ Writes to OUT_DIR:
   runs.csv            one row per run: evaluation, learning speed, wall-clock, collapse
   groups.csv/.tex     mean over seeds per method and setting
   comparisons.csv     the report's comparisons with 95% confidence intervals
-  fig_cube.pdf/.png, fig_peg.pdf/.png, fig_ablations.pdf/.png   (IEEE column width)
+  robustness.csv      success of the finished policies under changed conditions, per run
+  fig_cube, fig_peg, fig_ablations, fig_takeovers, fig_robustness   (.pdf and .png, IEEE column width)
 
 Definitions
-  policy-alone success  success rate of the training episodes without a takeover, over the last
-                        20 of them (undefined before there are 20)
+  policy-alone success  success rate of the unsupervised training episodes (in logs from before the
+                        "supervised" column: those without a takeover), over the last 20 of them
+                        (undefined before there are 20)
   steps to 80%          env steps (all episodes count) when policy-alone success first reaches 80%
   lowest after 80%      lowest policy-alone success after that point; below 20% counts as a collapse
+  expert steps          training steps in which the simulated human was in control
   online hours          time between logged episodes; gaps over 30 minutes (disconnects) are left out
 """
 import glob
@@ -49,11 +53,20 @@ GROUPS = {
     "cube_from_sft": ("HIL-ConRFT from SFT (no Cal-QL)", "cube",
                       ["conrft_hil_from_sft_s42", "conrft_hil_from_sft_s43", "conrft_hil_from_sft_s44"]),
     "cube_conrft_itv0": ("HIL-ConRFT, no takeovers", "cube", ["conrft_hil_itv0_s42"]),
+    "cube_cal_scrambled": ("ConRFT offline, Octo not pretrained", "cube", ["conrft_cal_scrambled_s42", "conrft_cal_scrambled_s43"]),
+    "cube_conrft_scrambled": ("HIL-ConRFT, Octo not pretrained", "cube", ["conrft_hil_scrambled_s42", "conrft_hil_scrambled_s43"]),
     "peg_hilserl": ("HIL-SERL", "peg", ["peg_s42", "peg_s43"]),
     "peg_hilserl_itv0": ("HIL-SERL, no takeovers", "peg", ["peg_itv0"]),
     "peg_cal": ("ConRFT offline, Cal-QL + BC", "peg", ["conrft_peg_cal_s42", "conrft_peg_cal_s43"]),
     "peg_conrft": ("HIL-ConRFT", "peg", ["conrft_peg_hil_s42", "conrft_peg_hil_s43"]),
     "peg_conrft_bc0": ("HIL-ConRFT, no online BC", "peg", ["conrft_peg_hil_bc0_s42", "conrft_peg_hil_bc0_s43"]),
+    # Harder peg task: the hole anywhere in a 4x larger area, 5 demos. "supervised" = half of the episodes.
+    "hard_none": ("HIL-SERL, no takeovers", "hard peg", ["pegw5_none_s42", "pegw5_none_s43", "pegw5_none_s44"]),
+    "hard_random": ("HIL-SERL, takeovers at random times", "hard peg", ["pegw5_random_s42", "pegw5_random_s43", "pegw5_random_s44"]),
+    "hard_stuck": ("HIL-SERL, takeovers when stuck", "hard peg", ["pegw5_stuck_s42", "pegw5_stuck_s43", "pegw5_stuck_s44"]),
+    "hard_cal": ("ConRFT offline, Cal-QL + BC", "hard peg", ["conrft_pegw5_cal_s42"]),
+    "hard_conrft_none": ("HIL-ConRFT, no takeovers", "hard peg", ["conrft_pegw5_none_s42"]),
+    "hard_conrft_stuck": ("HIL-ConRFT, takeovers when stuck", "hard peg", ["conrft_pegw5_stuck_s42"]),
 }
 # (question, group A, group B); the difference is A - B.
 COMPARISONS = [
@@ -66,7 +79,18 @@ COMPARISONS = [
     ("Takeovers vs none, HIL-SERL cube", "cube_hilserl", "cube_hilserl_itv0"),
     ("Takeovers vs none, HIL-SERL peg", "peg_hilserl", "peg_hilserl_itv0"),
     ("Online BC vs none, ConRFT peg", "peg_conrft", "peg_conrft_bc0"),
+    ("Octo pretrained vs scrambled, ConRFT cube", "cube_conrft", "cube_conrft_scrambled"),
+    ("Takeovers when stuck vs none, HIL-SERL hard peg", "hard_stuck", "hard_none"),
+    ("Takeovers when stuck vs at random, HIL-SERL hard peg", "hard_stuck", "hard_random"),
+    ("Takeovers when stuck vs none, ConRFT hard peg", "hard_conrft_stuck", "hard_conrft_none"),
+    ("ConRFT vs HIL-SERL, hard peg, takeovers when stuck", "hard_conrft_stuck", "hard_stuck"),
 ]
+
+PERTURBATIONS = {"none": "Training conditions", "light": "Dimmer light", "camera": "Camera moved", "floor": "Other floor color",
+                 "object_color": "Other object color", "noise": "Action noise", "push": "Target jumps", "outside": "Outside training area"}
+# The policies in the robustness tests: (method, group); one dot per seed.
+ROBUST = {"cube": (("HIL-SERL", "cube_hilserl"), ("HIL-ConRFT", "cube_conrft")),
+          "peg": (("HIL-SERL", "peg_hilserl"), ("HIL-ConRFT", "peg_conrft"))}
 
 BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
 INK, MUTED, GRID = "#191919", "#666666", "#e4e4e4"
@@ -100,8 +124,8 @@ def welch(a, b):
 
 
 def policy_curve(df):
-    """(env steps, policy-alone success) at each episode without a takeover, from the 20th on."""
-    own = df[df["intervened_steps"] == 0]
+    """(env steps, policy-alone success) at each unsupervised episode, from the 20th on."""
+    own = df[df["supervised" if "supervised" in df else "intervened_steps"] == 0]
     y = own["succeed"].rolling(WINDOW).mean()
     keep = y.notna()
     return own["env_steps"][keep].to_numpy(), y[keep].to_numpy()
@@ -153,6 +177,7 @@ def load(drive):
                 row.update({
                     "env_steps": total,
                     "takeover_rate": float((df["intervened_steps"] > 0).mean()),
+                    "expert_steps": int(df["intervened_steps"].sum()),
                     "updates_per_env_step": updates_per_step(drive, run, settings.get("INIT_FROM"), total),
                     "online_hours": gaps[gaps <= MAX_GAP_S].sum() / 3600,
                     "disconnects": int((gaps > MAX_GAP_S).sum()),
@@ -178,13 +203,33 @@ def group_table(runs):
         row = {"task": g["task"].iloc[0], "method": g["method"].iloc[0], "seeds": len(g),
                "success_mean": g["success"].mean(), "success_sd": g["success"].std(ddof=1) if len(g) > 1 else None,
                "steps_to_success": g["steps_to_success"].mean()}
-        for c in ("steps_to_80", "online_hours", "offline_hours_est", "updates_per_env_step"):
+        for c in ("steps_to_80", "expert_steps", "online_hours", "offline_hours_est", "updates_per_env_step"):
             row[c] = pd.to_numeric(g[c]).mean() if c in g and g[c].notna().any() else None
         # steps_to_80 averages only the runs that got there
         row["reached_80"] = f"{int(g['steps_to_80'].notna().sum())}/{len(g)}" if row["online_hours"] is not None else None
         row["collapsed"] = f"{int((g['collapsed'] == True).sum())}/{len(g)}" if row["online_hours"] is not None else None  # noqa: E712
         out.append(row)
     return pd.DataFrame(out)
+
+
+def robustness_table(drive, runs):
+    """One row per finished policy and perturbation; "none" comes from the run's own evaluation."""
+    out = []
+    for task, methods in ROBUST.items():
+        for method, key in methods:
+            for r in runs[runs["group"] == key].itertuples():
+                for name in PERTURBATIONS:
+                    path = f"{drive}/{r.run}/results.json" if name == "none" else f"{drive}/robustness/{r.run}/{name}.json"
+                    if not os.path.exists(path):
+                        continue
+                    res = json.load(open(path))
+                    k, n = res["stochastic"]["successes"], res["episodes"]
+                    lo, hi = wilson(k, n)
+                    out.append({"task": task, "method": method, "run": r.run, "seed": r.seed, "perturbation": name,
+                                "successes": k, "episodes": n, "success": k / n, "ci_low": lo, "ci_high": hi,
+                                "steps_to_success": res["stochastic"]["mean_steps_to_success"]})
+    table = pd.DataFrame(out)
+    return table if len(table) and (table["perturbation"] != "none").any() else pd.DataFrame()
 
 
 def comparison_table(runs):
@@ -299,7 +344,7 @@ def fig_peg(runs, logs, out):
 def fig_ablations(runs, out):
     """Final success of ConRFT without each of its parts; one dot per seed with its Wilson interval."""
     rows = [("cube", "cube_conrft", "Full HIL-ConRFT"), ("cube", "cube_from_sft", "no Cal-QL pretraining"),
-            ("cube", "cube_conrft_itv0", "no takeovers"), ("cube", "cube_hgdagger", "no RL (HG-DAgger)"),
+            ("cube", "cube_conrft_scrambled", "no Octo pretraining"), ("cube", "cube_conrft_itv0", "no takeovers"), ("cube", "cube_hgdagger", "no RL (HG-DAgger)"),
             ("peg", "peg_conrft", "Full HIL-ConRFT"), ("peg", "peg_conrft_bc0", "no online BC")]
     rows = [r for r in rows if (runs["group"] == r[1]).any()]
     if not rows:
@@ -328,6 +373,52 @@ def fig_ablations(runs, out):
     _save(fig, out, "fig_ablations")
 
 
+def fig_takeovers(runs, logs, out):
+    """Hard peg task: learning curve of every seed, by when the simulated human helps."""
+    fig, ax = plt.subplots(figsize=(3.5, 2.2))
+    drawn = False
+    for key, color, label in (("hard_none", BLUE, "no takeovers"), ("hard_random", AQUA, "at random times"),
+                              ("hard_stuck", ORANGE, "when stuck")):
+        for i, r in enumerate(runs[runs["group"] == key].itertuples()):
+            if r.run in logs:
+                x, y = policy_curve(logs[r.run])
+                ax.plot(x, y, color=color, lw=1.3, ls=("-", "--", ":")[i % 3], label=f"{label}, seed {r.seed}")
+                drawn = True
+    if drawn:
+        _curve_axes(ax, 50000)
+        ax.set_ylabel("Policy-alone success (%)", fontsize=7.5, color=INK)
+        ax.legend(fontsize=6, frameon=False, loc="lower center", bbox_to_anchor=(0.45, 1.0), ncol=2, labelcolor=INK,
+                  columnspacing=1.2, handlelength=2.2)
+        _save(fig, out, "fig_takeovers")
+    plt.close(fig)
+
+
+def fig_robustness(table, out):
+    """Success under each changed condition; small dots are seeds, the vertical bar is their mean."""
+    tasks = [t for t in ROBUST if (table["task"] == t).any()]
+    fig, axes = plt.subplots(1, len(tasks), figsize=(3.6 * len(tasks), 2.9), sharey=True, squeeze=False)
+    for ax, task in zip(axes[0], tasks):
+        for (method, _), off, color in zip(ROBUST[task], (-0.17, 0.17), (BLUE, ORANGE)):
+            for i, name in enumerate(PERTURBATIONS):
+                y = 100 * table[(table["task"] == task) & (table["method"] == method) & (table["perturbation"] == name)]["success"]
+                if len(y):
+                    ax.plot([y.mean()] * 2, [i + off - 0.15, i + off + 0.15], color=color, lw=2.2, solid_capstyle="round")
+                    ax.plot(y, [i + off] * len(y), "o", color=color, ms=4, mec="white", mew=0.6, label=method if i == 0 else None)
+        _style(ax)
+        ax.grid(axis="x", color=GRID, lw=0.6)
+        ax.set_yticks(range(len(PERTURBATIONS)), PERTURBATIONS.values(), color=INK)
+        ax.tick_params(axis="y", length=0)
+        ax.spines["left"].set_visible(False)
+        ax.set_xlim(-2, 103)
+        ax.set_xlabel("Success over 100 test episodes (%)", fontsize=7.5, color=INK)
+        ax.set_title({"cube": "Cube lift", "peg": "Peg insertion"}[task], fontsize=8, color=INK, loc="left")
+    axes[0][0].invert_yaxis()
+    handles, labels = axes[0][0].get_legend_handles_labels()
+    fig.legend(handles, labels, fontsize=7, frameon=False, loc="lower center", bbox_to_anchor=(0.55, 0.98), ncol=2, labelcolor=INK)
+    fig.tight_layout(w_pad=1.5)
+    _save(fig, out, "fig_robustness")
+
+
 def main(drive, out):
     os.makedirs(out, exist_ok=True)
     runs, logs = load(drive)
@@ -339,6 +430,11 @@ def main(drive, out):
     fig_cube(runs, logs, out)
     fig_peg(runs, logs, out)
     fig_ablations(runs, out)
+    fig_takeovers(runs, logs, out)
+    robustness = robustness_table(drive, runs)
+    if len(robustness):
+        robustness.to_csv(f"{out}/robustness.csv", index=False)
+        fig_robustness(robustness, out)
     print(f"{len(runs)} runs analysed, results in {out}")
     return runs, groups, comparisons
 

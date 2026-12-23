@@ -54,6 +54,8 @@ prune() {
   ls -d "$CK"/checkpoint_* 2>/dev/null | grep -E '/checkpoint_[0-9]+$' | by_step | head -n -"$KEEP_CKPT" | xargs -r -d '\n' rm -rf
   ls "$CK"/buffer/transitions_*.pkl 2>/dev/null | by_step | head -n -"$KEEP_BUFFERS" | xargs -r -d '\n' rm -f
 }
+# Policy-alone episodes: not supervised (column 7), or, in logs from before that column, no expert steps (6).
+OWN='{sub(/\r$/, "")} NR==1 {c = NF >= 7 ? 7 : 6} NR>1 && $c+0==0'
 # Latest tqdm count in a log ("<n>/<total> ["); pattern selects the progress bar.
 tqdm_n() { tail -c 4000 "$1" 2>/dev/null | tr '\r' '\n' | grep -a "$2" | grep -aoE '[0-9]+/[0-9]+ \[' | tail -1 | cut -d/ -f1; }
 
@@ -133,8 +135,8 @@ while true; do
     echo "$(date +%T) pretrain step $l/$PRETRAIN_STEPS, $rate steps/s, checkpoint ${ck:-none}"
   else
     steps=$(env_steps)
-    sr=$(awk -F, '{sub(/\r$/, "")} NR>1 && $6+0==0 {n++; s+=$4} END{if(n) printf "%d/%d", s, n; else print "0/0"}' "$EPLOG" 2>/dev/null)
-    last20=$(awk -F, '{sub(/\r$/, "")} NR>1 && $6+0==0 {a[n++]=$4} END{s=0; m=0; for(i=n-20;i<n;i++) if(i>=0){s+=a[i]; m++}; if(m) printf "%d/%d", s, m; else print "-"}' "$EPLOG" 2>/dev/null)
+    sr=$(awk -F, "$OWN"' {n++; s+=$4} END{if(n) printf "%d/%d", s, n; else print "0/0"}' "$EPLOG" 2>/dev/null)
+    last20=$(awk -F, "$OWN"' {a[n++]=$4} END{s=0; m=0; for(i=n-20;i<n;i++) if(i>=0){s+=a[i]; m++}; if(m) printf "%d/%d", s, m; else print "-"}' "$EPLOG" 2>/dev/null)
     a=$(tqdm_n "$ALOG" '/'); l=$(tqdm_n "$LLOG" 'learner'); a=${a:-0}; l=${l:-0}
     rates=$(awk -v da=$((a - prev_a)) -v dl=$((l - prev_l)) -v dt=$((now - prev_t)) 'BEGIN{printf "%.1f env steps/s, %.1f learner updates/s", da/dt, dl/dt}')
     prev_a=$a

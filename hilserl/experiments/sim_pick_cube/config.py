@@ -25,13 +25,17 @@ class TrainConfig(DefaultTrainingConfig):
       HILSERL_SIM_EPISODE_LOG=path.csv  one row per actor episode
       HILSERL_SIM_TAKEOVER_STEPS=0      0: the expert keeps control to the end of the
                                         episode; N > 0: it hands back after N steps
+      HILSERL_SIM_TAKEOVER_WHEN=random  random: the expert takes over from a random step;
+                                        stuck: when the robot makes no progress (then the
+                                        probability above is the share of supervised episodes)
       HILSERL_SIM_EXPERT_NOISE=0.1      std of the noise on the expert's xyz actions
       HILSERL_SIM_LIFT_HEIGHT=0.1       lift (m) that counts as success
       HILSERL_SIM_MAX_EPISODE_STEPS=100
       HILSERL_SIM_TASK=pick_cube        pick_cube | peg_insert (the peg is held, so no gripper use)
       HILSERL_SIM_SEED=42               seeds the cube positions, the expert and (as --seed)
                                         train_rlpd.py's networks
-      HILSERL_SIM_CUBE_RANGE=default    cube start area: default | wide (1.5x the area)
+      HILSERL_SIM_CUBE_RANGE=default    cube start area: default | wide (1.5x the area;
+                                        for the peg's fixture 4x)
       HILSERL_SIM_CUBE_POSITIONS=f.npy  fixed (N, 2) cube x, y used in order instead (optional)
       HILSERL_SIM_DISCOUNT=0.97, HILSERL_SIM_CTA_RATIO=2 (critic updates per actor update),
       HILSERL_SIM_ENCODER=resnet-pretrained | resnet
@@ -82,6 +86,7 @@ class TrainConfig(DefaultTrainingConfig):
                 episode_prob=float(os.environ.get("HILSERL_SIM_INTERVENE_PROB", "0.2")),
                 expert_noise=float(os.environ.get("HILSERL_SIM_EXPERT_NOISE", "0.1")),
                 takeover_steps=int(os.environ.get("HILSERL_SIM_TAKEOVER_STEPS", "0")),
+                takeover_when=os.environ.get("HILSERL_SIM_TAKEOVER_WHEN", "random"),
                 seed=env_seed,
             )
         env = SERLObsWrapper(env, proprio_keys=self.proprio_keys)

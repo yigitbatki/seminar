@@ -3,7 +3,7 @@
 Same protocol and results.json schema as hilserl/evaluate.py: fixed evaluation cubes (seed 1000,
 independent of the training seed), success rate and steps to success. ConRFT's consistency
 policy always samples (its sample_actions has no mode/argmax option), so only the "stochastic"
-entry is filled and "deterministic" is null.
+entry is filled and "deterministic" is null. --perturbations works as in hilserl/evaluate.py.
 
 usage (with the conrft venv active, from conrft/examples; prefix with `python tiny_octo_smoke.py`
 instead of `python` to use the tiny stand-in Octo):
@@ -29,6 +29,7 @@ parser.add_argument("--step", type=int, default=0, help="checkpoint step (defaul
 parser.add_argument("--episodes", type=int, default=100)
 parser.add_argument("--eval_seed", type=int, default=1000, help="cube positions; same for every run")
 parser.add_argument("--out", default="results.json")
+parser.add_argument("--perturbations", default="", help="comma-separated robustness tests, 'all' for every one")
 parser.add_argument("--workdir", default=os.environ.get("WORKDIR", os.path.expanduser("~/conrft-sim-work")))
 args = parser.parse_args()
 os.environ["HILSERL_SIM_SEED"] = str(args.eval_seed)
@@ -71,39 +72,61 @@ agent = agent.replace(state=agent.state.replace(params=from_state_dict(agent.sta
                                                 target_params=from_state_dict(agent.state.target_params, ckpt["target_params"])))
 print(f"loaded {ckpt_dir}/checkpoint_{step}", flush=True)
 
-env.unwrapped._cube_rng_state = np.random.RandomState(args.eval_seed).get_state()
-rng = jax.random.PRNGKey(args.eval_seed)
-lengths, succeeded, t0 = [], [], time.time()
-for ep in range(args.episodes):
-    obs, _ = env.reset()
-    done, t = False, 0
-    while not done:
-        rng, key = jax.random.split(rng)
-        action, _ = agent.sample_actions(observations=jax.device_put(obs), tasks=jax.device_put(tasks), seed=key)
-        obs, reward, terminated, truncated, info = env.step(np.asarray(jax.device_get(action)))
-        done = terminated or truncated
-        t += 1
-    lengths.append(t)
-    succeeded.append(bool(info["succeed"]))
-k = sum(succeeded)
-results = {
-    "method": "conrft", "checkpoint_step": step, "eval_seed": args.eval_seed, "episodes": args.episodes,
-    "cube_range": os.environ.get("HILSERL_SIM_CUBE_RANGE", "default"),
-    "task": os.environ.get("HILSERL_SIM_TASK", "pick_cube"),
-    "stochastic": {
+about = {"method": "conrft", "checkpoint_step": step, "eval_seed": args.eval_seed, "episodes": args.episodes,
+         "cube_range": os.environ.get("HILSERL_SIM_CUBE_RANGE", "default"),
+         "task": os.environ.get("HILSERL_SIM_TASK", "pick_cube"),
+         "octo_init": os.environ.get("CONRFT_OCTO_INIT", "pretrained")}
+
+
+def run_episodes(env):
+    """Success and length of every evaluation episode; prints a summary."""
+    rng = jax.random.PRNGKey(args.eval_seed)
+    lengths, succeeded, t0 = [], [], time.time()
+    for ep in range(args.episodes):
+        obs, _ = env.reset()
+        done, t = False, 0
+        while not done:
+            rng, key = jax.random.split(rng)
+            action, _ = agent.sample_actions(observations=jax.device_put(obs), tasks=jax.device_put(tasks), seed=key)
+            obs, reward, terminated, truncated, info = env.step(np.asarray(jax.device_get(action)))
+            done = terminated or truncated
+            t += 1
+        lengths.append(t)
+        succeeded.append(bool(info["succeed"]))
+    k = sum(succeeded)
+    result = {
         "successes": k,
         "success_rate": k / args.episodes,
         "mean_steps_to_success": float(np.mean([l for l, s in zip(lengths, succeeded) if s])) if k else None,
         "lengths": lengths,
         "succeeded": succeeded,
-    },
-    "deterministic": None,
-    "note": "ConRFT's consistency policy always samples; there is no deterministic mode",
-}
-print(f"stochastic: {k}/{args.episodes} successes, mean steps to success "
-      f"{results['stochastic']['mean_steps_to_success']}, {time.time() - t0:.0f}s", flush=True)
-os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-with open(args.out, "w") as f:
-    json.dump(results, f, indent=1)
-print("saved", args.out, flush=True)
+    }
+    print(f"stochastic: {k}/{args.episodes} successes, mean steps to success "
+          f"{result['mean_steps_to_success']}, {time.time() - t0:.0f}s", flush=True)
+    return result
+
+
+def save(results, path):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        json.dump(results, f, indent=1)
+    os.replace(path + ".tmp", path)
+    print("saved", path, flush=True)
+
+
+if args.perturbations:
+    from experiments.sim_pick_cube.perturbations import PERTURBATIONS, PerturbedEnv
+    for name in PERTURBATIONS if args.perturbations == "all" else args.perturbations.split(","):
+        path = f"{args.out}/{name}.json"
+        if os.path.exists(path):
+            print(f"{path} exists, skipping", flush=True)
+            continue
+        print(f"perturbation {name}", flush=True)
+        perturbed = PerturbedEnv(env, name, seed=args.eval_seed)
+        save({**about, "perturbation": name, "stochastic": run_episodes(perturbed)}, path)
+        perturbed.close_perturbation()
+else:
+    env.unwrapped._cube_rng_state = np.random.RandomState(args.eval_seed).get_state()
+    save({**about, "stochastic": run_episodes(env), "deterministic": None,
+          "note": "ConRFT's consistency policy always samples; there is no deterministic mode"}, args.out)
 os._exit(0)  # skip MuJoCo's noisy EGL cleanup at exit

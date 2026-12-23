@@ -45,7 +45,11 @@ HOLE_DEPTH = 0.030
 HOLE_SUCCESS_DEPTH = 0.020
 HOLE_SUCCESS_XY = 0.002
 FIXTURE_WALL = 0.030
-FIXTURE_XY = [[0.45, -0.10], [0.55, 0.10]]
+# Fixture positions, picked by the same cube_range setting: "wide" covers 4x the area.
+FIXTURE_RANGES = {
+    "default": [[0.45, -0.10], [0.55, 0.10]],
+    "wide": [[0.40, -0.20], [0.60, 0.20]],
+}
 PEG_START_OFFSET = 0.025  # of the TCP from home, per axis
 PEG_ACTION_SCALE = 0.02
 PEG_CONTROL_DT = 0.1  # simulated seconds per env step: the arm settles within a step, like at 10 Hz
@@ -122,8 +126,8 @@ class SimPickCubeEnv(gym.Env):
         """image_size is the front camera's (and rendering) resolution; wrist_size, if different,
         resizes the wrist camera. image_keys names the two cameras in the observation (ConRFT
         uses "side_policy_256" at 256 px and "wrist_1" at 128 px). cube_positions, an (N, 2)
-        array of cube x, y, replaces the random cube positions (used in order, cycling).
-        peg_insert has its own action scale, reach limits and fixture positions."""
+        array of cube x, y (in peg_insert: fixture x, y), replaces the random positions (used in
+        order, cycling). peg_insert has its own action scale, reach limits and fixture positions."""
         if task not in ("pick_cube", "peg_insert"):
             raise ValueError(f"unknown task {task}")
         self.task = task
@@ -131,6 +135,7 @@ class SimPickCubeEnv(gym.Env):
         panda_pick._SAMPLING_BOUNDS = np.asarray(CUBE_RANGES[cube_range]["sampling"])
         panda_pick._CARTESIAN_BOUNDS = np.asarray(CUBE_RANGES[cube_range]["cartesian"])
         peg = task == "peg_insert"
+        self._fixture_xy = FIXTURE_RANGES[cube_range]
         if peg:
             panda_pick._CARTESIAN_BOUNDS = np.asarray(PEG_CARTESIAN_BOUNDS)
             panda_pick._XML_PATH = _peg_xml()
@@ -213,6 +218,16 @@ class SimPickCubeEnv(gym.Env):
         """Centre of the hole's opening."""
         return self._env._data.xpos[self._fixture_id] + np.array([0.0, 0.0, HOLE_DEPTH])
 
+    def distance_to_goal(self):
+        """Metres left to success, from the simulator's state; the simulated human watches this to see progress."""
+        if self.task == "peg_insert":
+            goal = self.hole_top - np.array([0.0, 0.0, HOLE_SUCCESS_DEPTH])
+            return float(np.linalg.norm(self.peg_tip - goal))
+        lifted = self.block_pos[2] - self.z_init
+        if lifted > 0.01:
+            return float(max(self.lift_height - lifted, 0.0))
+        return float(self.lift_height + np.linalg.norm(self.block_pos - self.tcp_pos))
+
     def _convert_obs(self, obs):
         wrist = obs["images"]["wrist"]
         if wrist.shape[0] != self.wrist_size:
@@ -239,7 +254,7 @@ class SimPickCubeEnv(gym.Env):
             obs = self._reset_peg()
         self._cube_rng_state = np.random.get_state()
         np.random.set_state(outer)
-        if self.cube_positions is not None:
+        if self.cube_positions is not None and self.task != "peg_insert":
             xy = self.cube_positions[self._cube_index % len(self.cube_positions)]
             self._cube_index += 1
             sim = self._env
@@ -254,7 +269,11 @@ class SimPickCubeEnv(gym.Env):
         """Places the fixture and moves the arm to its start, with franka_sim's RNG like the cube."""
         sim, model, data = self._env, self._env._model, self._env._data
         data.jnt("block").qpos[:3] = (-0.6, 0.6, sim._block_z)  # out of the way
-        model.body_pos[self._fixture_id][:2] = np.random.uniform(*FIXTURE_XY)
+        xy = np.random.uniform(*self._fixture_xy)
+        if self.cube_positions is not None:
+            xy = self.cube_positions[self._cube_index % len(self.cube_positions)]
+            self._cube_index += 1
+        model.body_pos[self._fixture_id][:2] = xy
         data.mocap_pos[0] += np.random.uniform(-PEG_START_OFFSET, PEG_START_OFFSET, size=3)
         data.ctrl[sim._gripper_ctrl_id] = PEG_GRIPPER * 255
         for _ in range(PEG_SETTLE_STEPS):
@@ -408,20 +427,32 @@ class SimExpertIntervention(gym.Wrapper):
     """Stands in for HIL-SERL's SpacemouseIntervention.
 
     mode="demo":   the expert controls every step (for recording demos).
-    mode="online": with probability `episode_prob`, the expert takes over from a
-                   random step, like a human correcting a stuck robot. It keeps
-                   control to the end of the episode (takeover_steps=0) or hands
+    mode="online": a share `episode_prob` of the episodes is supervised, drawn before each episode.
+                   takeover_when="random": the expert takes over once, from a random step.
+                   takeover_when="stuck":  the expert watches the robot and takes over when it has
+                   made no progress for STUCK_STEPS steps, as often as needed, like a human operator.
+                   It keeps control to the end of the episode (takeover_steps=0) or hands
                    back after `takeover_steps` steps. Set episode_prob=0 for no help.
+    info["supervised"] tells whether the episode was a supervised one. With "stuck" takeovers only the
+    unsupervised episodes measure the policy: supervised ones without a takeover are the easy ones.
     """
 
-    def __init__(self, env, mode="online", episode_prob=0.2, expert_noise=0.1, takeover_steps=0, seed=0):
+    STUCK_STEPS = 10
+    PROGRESS = {"pick_cube": 0.005, "peg_insert": 0.002}  # metres closer to the goal that count as progress
+
+    def __init__(self, env, mode="online", episode_prob=0.2, expert_noise=0.1, takeover_steps=0, seed=0,
+                 takeover_when="random"):
         super().__init__(env)
+        if takeover_when not in ("random", "stuck"):
+            raise ValueError(f"takeover_when must be random or stuck, not {takeover_when}")
         self.mode = mode
         self.episode_prob = episode_prob
         self.takeover_steps = takeover_steps
+        self.takeover_when = takeover_when
         self.rng = np.random.default_rng(seed)
         expert = ScriptedPegExpert if env.unwrapped.task == "peg_insert" else ScriptedPickExpert
         self.expert = expert(env.unwrapped, noise=expert_noise, rng=self.rng)
+        self._supervised = False
         self._takeover_step = None
         self._t = 0
 
@@ -429,22 +460,45 @@ class SimExpertIntervention(gym.Wrapper):
         obs, info = self.env.reset(**kwargs)
         self.expert.reset()
         self._t = 0
+        self._takeover_step = None
+        self._supervised = self.mode == "demo" or bool(self.rng.random() < self.episode_prob)
         if self.mode == "demo":
             self._takeover_step = 0
-        elif self.rng.random() < self.episode_prob:
+        elif self._supervised and self.takeover_when == "random":
             self._takeover_step = int(self.rng.integers(0, max(1, self.env.unwrapped.max_episode_length // 2)))
-        else:
-            self._takeover_step = None
+        self._watch()
         return obs, info
 
+    def _watch(self):
+        """Starts watching for progress from the current state."""
+        self._closest, self._closest_t = self.env.unwrapped.distance_to_goal(), self._t
+
+    def _expert_acts(self):
+        """Whether the expert controls the coming step."""
+        if self.mode == "demo":
+            return True
+        if self._takeover_step is not None and self._t >= self._takeover_step:
+            if self.takeover_steps == 0 or self._t < self._takeover_step + self.takeover_steps:
+                return True
+            if self.takeover_when == "stuck" and self._t == self._takeover_step + self.takeover_steps:
+                self._watch()  # handed back: the robot gets a fresh chance
+        if self.takeover_when == "stuck" and self._supervised:
+            distance = self.env.unwrapped.distance_to_goal()
+            if distance < self._closest - self.PROGRESS[self.env.unwrapped.task]:
+                self._closest, self._closest_t = distance, self._t
+            if self._t - self._closest_t >= self.STUCK_STEPS:
+                self._takeover_step = self._t
+                self.expert.reset()
+                return True
+        return False
+
     def step(self, action):
-        intervened = self._takeover_step is not None and self._t >= self._takeover_step
-        if intervened and self.mode != "demo" and self.takeover_steps > 0:
-            intervened = self._t < self._takeover_step + self.takeover_steps
+        intervened = self._expert_acts()
         if intervened:
             action = self.expert.act()
         obs, reward, terminated, truncated, info = self.env.step(action)
         self._t += 1
+        info["supervised"] = self._supervised
         if intervened:
             info["intervene_action"] = copy.deepcopy(action)
         return obs, reward, terminated, truncated, info
@@ -477,16 +531,20 @@ class SimGripperPenaltyWrapper(gym.Wrapper):
 
 
 class EpisodeLogWrapper(gym.Wrapper):
-    """Appends one CSV row per episode (return, success, length, intervened steps)."""
+    """Appends one CSV row per episode (return, success, length, intervened steps, supervised or not)."""
+
+    COLUMNS = ["episode", "time", "return", "succeed", "length", "intervened_steps", "supervised"]
 
     def __init__(self, env, path):
         super().__init__(env)
         self.path = path
         if not os.path.exists(path):
             with open(path, "w", newline="") as f:
-                csv.writer(f, lineterminator="\n").writerow(["episode", "time", "return", "succeed", "length", "intervened_steps"])
+                csv.writer(f, lineterminator="\n").writerow(self.COLUMNS)
         with open(path) as f:
-            self._episode = sum(1 for _ in f) - 1  # continue numbering after a resume
+            lines = f.read().splitlines()
+        self._episode = len(lines) - 1  # continue numbering after a resume
+        self._columns = len(lines[0].split(","))  # logs from before the last column keep their format
 
     def reset(self, **kwargs):
         self._return, self._length, self._intervened = 0.0, 0, 0
@@ -498,8 +556,9 @@ class EpisodeLogWrapper(gym.Wrapper):
         self._length += 1
         self._intervened += "intervene_action" in info
         if terminated or truncated:
+            row = [self._episode, f"{time.time():.1f}", self._return, int(info["succeed"]), self._length,
+                   self._intervened, int(info.get("supervised", False))]
             with open(self.path, "a", newline="") as f:
-                csv.writer(f, lineterminator="\n").writerow([self._episode, f"{time.time():.1f}", self._return,
-                                        int(info["succeed"]), self._length, self._intervened])
+                csv.writer(f, lineterminator="\n").writerow(row[: self._columns])
             self._episode += 1
         return obs, reward, terminated, truncated, info
