@@ -28,6 +28,8 @@ copy my task in, so nothing upstream is vendored here.
 | `hilserl/experiment_queue.py`, `make_demo_set.py` | Runs a list of experiments (settings that differ from run 2) one after another with training, evaluation, `DONE` markers and resume; builds nested demo sets; `summarize()` makes the comparison table (Wilson 95% CIs) and overlaid learning curves |
 | `hilserl/HILSERL_sim_colab.ipynb` | The whole HIL-SERL pipeline on Colab (L4/A100 recommended), with the run kept in Google Drive so a disconnect only costs the steps since the last checkpoint |
 | `conrft-sim/` | ConRFT (Octo-small backbone) on the shared task: `setup.sh` (pinned clones, `apply_patches.py`), resumable `run_conrft.sh`, `evaluate_conrft.py`, `octo_test.sh` and a Colab notebook. See `conrft-sim/README.md` |
+| `conrft-sim/report-runs/` | Colab notebooks for the follow-up ConRFT runs: online BC off, HG-DAgger, SFT start, no takeovers, and their extra seeds |
+| `report/` | `Report_analysis_colab.ipynb` (CPU runtime) and `report_analysis.py`: tables with confidence intervals, learning speed and figures from all finished runs in Google Drive |
 | `hilserl/cube_positions_from_demos.py` | Recovers each demo's cube position (run 2's demos predate seeded cubes), so ConRFT's demos can use the same 20 cubes |
 
 ## Quickstart: HIL-SERL
