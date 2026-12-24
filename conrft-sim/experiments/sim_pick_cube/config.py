@@ -13,6 +13,14 @@ from experiments.sim_pick_cube.sim_env import (
     EpisodeLogWrapper,
 )
 
+# "pretrained" is Octo as published, "scrambled" the control without pretraining (octo_scramble.py).
+OCTO_INIT = os.environ.get("CONRFT_OCTO_INIT", "pretrained")
+if OCTO_INIT == "scrambled":
+    from experiments.sim_pick_cube.octo_scramble import scramble_loaded_octo
+    scramble_loaded_octo()
+elif OCTO_INIT != "pretrained":
+    raise ValueError(f"CONRFT_OCTO_INIT must be pretrained or scrambled, not {OCTO_INIT}")
+
 
 class TrainConfig(DefaultTrainingConfig):
     """ConRFT on the simulated Franka cube-lifting task.
@@ -21,11 +29,12 @@ class TrainConfig(DefaultTrainingConfig):
     methods see the same task, cube positions, scripted expert and interventions. Task settings
     use the same HILSERL_SIM_* environment variables:
       HILSERL_SIM_MODE=demo|online, HILSERL_SIM_INTERVENE_PROB=0.2, HILSERL_SIM_TAKEOVER_STEPS=0,
+      HILSERL_SIM_TAKEOVER_WHEN=random|stuck,
       HILSERL_SIM_EXPERT_NOISE=0.1, HILSERL_SIM_SEED=42, HILSERL_SIM_CUBE_RANGE=default|wide,
       HILSERL_SIM_CUBE_POSITIONS=f.npy, HILSERL_SIM_LIFT_HEIGHT=0.1, HILSERL_SIM_TASK=pick_cube|peg_insert,
       HILSERL_SIM_MAX_EPISODE_STEPS=100, HILSERL_SIM_HZ=10, HILSERL_SIM_EPISODE_LOG=path.csv
     ConRFT's own settings use CONRFT_SIM_*: BUFFER (replay capacity), BATCH_SIZE, CKPT_PERIOD,
-    and CONRFT_OCTO_PATH.
+    and CONRFT_OCTO_PATH, CONRFT_OCTO_INIT=pretrained|scrambled.
     Differences from HIL-SERL, as in ConRFT's code: a 256 px front camera ("side_policy_256") and
     a 128 px wrist camera ("wrist_1"), 2 stacked frames, reward +10 on success and -0.05 per step.
     """
@@ -78,6 +87,7 @@ class TrainConfig(DefaultTrainingConfig):
                 episode_prob=float(os.environ.get("HILSERL_SIM_INTERVENE_PROB", "0.2")),
                 expert_noise=float(os.environ.get("HILSERL_SIM_EXPERT_NOISE", "0.1")),
                 takeover_steps=int(os.environ.get("HILSERL_SIM_TAKEOVER_STEPS", "0")),
+                takeover_when=os.environ.get("HILSERL_SIM_TAKEOVER_WHEN", "random"),
                 seed=seed,
             )
         env = SERLObsWrapper(env, proprio_keys=self.proprio_keys)

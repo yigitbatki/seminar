@@ -8,10 +8,12 @@ Each entry is a dict with RUN_NAME and the settings that differ from the method'
     {"RUN_NAME": "conrft_cal_s42", "METHOD": "conrft", "STAGE": "pretrain"}          (Cal-ConRFT)
     {"RUN_NAME": "conrft_sft_s42", "METHOD": "conrft", "STAGE": "pretrain", "Q_WEIGHT": 0}
     {"RUN_NAME": "conrft_hil_s42", "METHOD": "conrft", "INIT_FROM": "conrft_cal_s42"}  (HIL-ConRFT)
+    {"RUN_NAME": "pegw5_stuck_s42", "TASK": "peg_insert", "TAKEOVER_WHEN": "stuck", ...}  (help when needed)
 For every entry: skip it if <DRIVE_ROOT>/<RUN_NAME>/DONE exists; otherwise make sure its demo set
 exists, train (HIL-SERL: run_training.sh; ConRFT: ../conrft-sim/run_conrft.sh, both resume a
 partial run), evaluate the final checkpoint on fixed evaluation cubes, write results.json, then
 DONE. summarize() builds the comparison table and learning curves from all finished runs.
+run_robustness() tests finished policies under conditions they were not trained in, without training.
 Runs from before the update-to-data lock have no UTD in settings.json and show as "UTD unlocked".
 
 Paths come from the environment: WORKDIR (hilserl setup.sh's folder), CONRFT_WORKDIR (conrft-sim
@@ -33,6 +35,7 @@ CONRFT_HERE = os.path.join(os.path.dirname(HERE), "conrft-sim")
 # Run 2's settings; every entry starts from these.
 DEFAULTS = dict(
     SEED=42, CUBE_RANGE="default", N_DEMOS=20, INTERVENE_PROB=0.2, TAKEOVER_STEPS=0, EXPERT_NOISE=0.1,
+    TAKEOVER_WHEN="random",
     LIFT_HEIGHT=0.1, MAX_EPISODE_STEPS=100, DISCOUNT=0.97, CTA_RATIO=2, ENCODER_TYPE="resnet-pretrained",
     HZ=10, TARGET_ENV_STEPS=30000, EVAL_EPISODES=100, UTD=1.0, TASK="pick_cube",
 )
@@ -40,7 +43,7 @@ DEFAULTS = dict(
 TASK_DEFAULTS = {"peg_insert": dict(EXPERT_NOISE=0.05)}
 ENV_NAMES = dict(
     SEED="HILSERL_SIM_SEED", CUBE_RANGE="HILSERL_SIM_CUBE_RANGE", INTERVENE_PROB="HILSERL_SIM_INTERVENE_PROB",
-    TAKEOVER_STEPS="HILSERL_SIM_TAKEOVER_STEPS", EXPERT_NOISE="HILSERL_SIM_EXPERT_NOISE",
+    TAKEOVER_STEPS="HILSERL_SIM_TAKEOVER_STEPS", TAKEOVER_WHEN="HILSERL_SIM_TAKEOVER_WHEN", EXPERT_NOISE="HILSERL_SIM_EXPERT_NOISE",
     LIFT_HEIGHT="HILSERL_SIM_LIFT_HEIGHT", MAX_EPISODE_STEPS="HILSERL_SIM_MAX_EPISODE_STEPS",
     DISCOUNT="HILSERL_SIM_DISCOUNT", CTA_RATIO="HILSERL_SIM_CTA_RATIO", ENCODER_TYPE="HILSERL_SIM_ENCODER",
     HZ="HILSERL_SIM_HZ", TARGET_ENV_STEPS="TARGET_ENV_STEPS", UTD="HILSERL_SIM_UTD",
@@ -50,9 +53,11 @@ ENV_NAMES = dict(
 # STAGE "pretrain" = offline on the demos (Cal-ConRFT: Q 0.1 / BC 1.0, SFT: Q 0 / BC 1.0);
 # STAGE "online" = HIL-ConRFT from INIT_FROM's final checkpoint (Q 1.0 / BC 0.1;
 # HG-DAgger: Q 0 / BC 1.0 with BC_DEMO_ONLY).
+# OCTO_INIT "scrambled" = the same Octo without its pretraining (octo_scramble.py). Its demo files are
+# separate because they hold Octo's embeddings, and an online run must start from a scrambled offline run.
 CONRFT_DEFAULTS = dict(
     DEFAULTS, DISCOUNT=0.98, ENCODER_TYPE="octo-small", STAGE="online", Q_WEIGHT=None, BC_WEIGHT=None,
-    BC_DEMO_ONLY=False, PRETRAIN_STEPS=20000, INIT_FROM=None,
+    BC_DEMO_ONLY=False, PRETRAIN_STEPS=20000, INIT_FROM=None, OCTO_INIT="pretrained",
 )
 CONRFT_STAGE_WEIGHTS = {"pretrain": (0.1, 1.0), "online": (1.0, 0.1)}
 DEMO_TASK_KEYS = ("TASK", "CUBE_RANGE", "EXPERT_NOISE", "LIFT_HEIGHT", "MAX_EPISODE_STEPS")
@@ -98,7 +103,8 @@ def _env(settings, **extra):
     env.update({ENV_NAMES[k]: str(settings[k]) for k in ENV_NAMES})
     if settings.get("METHOD") == "conrft":
         env.update(STAGE=settings["STAGE"], Q_WEIGHT=str(settings["Q_WEIGHT"]), BC_WEIGHT=str(settings["BC_WEIGHT"]),
-                   BC_DEMO_ONLY="1" if settings["BC_DEMO_ONLY"] else "0", PRETRAIN_STEPS=str(settings["PRETRAIN_STEPS"]))
+                   BC_DEMO_ONLY="1" if settings["BC_DEMO_ONLY"] else "0", PRETRAIN_STEPS=str(settings["PRETRAIN_STEPS"]),
+                   CONRFT_OCTO_INIT=settings["OCTO_INIT"])
     env.update({k: str(v) for k, v in extra.items()})
     return env
 
@@ -160,8 +166,9 @@ def ensure_conrft_demos(settings):
     n = int(settings["N_DEMOS"])
     sets = f"{drive}/demos/conrft"
     os.makedirs(sets, exist_ok=True)
+    octo = "" if settings["OCTO_INIT"] == "pretrained" else f"_{settings['OCTO_INIT']}"
     if all(settings[k] == DEFAULTS[k] for k in DEMO_TASK_KEYS):
-        base = f"{sets}/n20_run2cubes.pkl"
+        base = f"{sets}/n20_run2cubes{octo}.pkl"
         if not os.path.exists(base):
             run2 = sorted(glob.glob(f"{drive}/demos/sim_pick_cube_20_demos_*.pkl"))
             if not run2:
@@ -173,18 +180,18 @@ def ensure_conrft_demos(settings):
             _record(settings, 20, DEFAULTS["SEED"], base, cube_positions=cubes)
         if n == 20:
             return base
-        dest = f"{sets}/n{n}.pkl"
+        dest = f"{sets}/n{n}{octo}.pkl"
         if not os.path.exists(dest):
             if n < 20:
                 _demo_set(["--first", str(n), base], dest)
             else:
-                extra = f"{sets}/extra{n - 20}_seed{RECORD_SEED}.pkl"
+                extra = f"{sets}/extra{n - 20}_seed{RECORD_SEED}{octo}.pkl"
                 if not os.path.exists(extra):
                     _record(settings, n - 20, RECORD_SEED, extra)
                 _demo_set([base, extra], dest)
         return dest
     name = "_".join(f"{k.lower()}{settings[k]}" for k in DEMO_TASK_KEYS if settings[k] != DEFAULTS[k])
-    dest = f"{sets}/{name}_n{n}.pkl"
+    dest = f"{sets}/{name}_n{n}{octo}.pkl"
     if not os.path.exists(dest):
         _record(settings, n, RECORD_SEED, dest)
     return dest
@@ -280,6 +287,9 @@ def run_entry(entry):
                 init_step = _latest_step(f"{init_dir}/ckpt")
                 if not os.path.exists(f"{init_dir}/DONE") or init_step is None:
                     raise RuntimeError(f"[{name}] needs the finished pretrain run {settings['INIT_FROM']} first")
+                init_settings = json.load(open(f"{init_dir}/settings.json"))
+                if init_settings.get("OCTO_INIT", "pretrained") != settings["OCTO_INIT"]:
+                    raise RuntimeError(f"[{name}] {settings['INIT_FROM']} was trained with another OCTO_INIT")
                 extra["INIT_CKPT"] = f"{init_dir}/ckpt/checkpoint_{init_step}"
             code = _run(["bash", f"{CONRFT_HERE}/run_conrft.sh"], _env(settings, **extra))
         else:
@@ -346,6 +356,48 @@ def wilson(k, n, z=1.96):
     return (centre - half, centre + half)
 
 
+def policy_alone(df):
+    """The training episodes that measure the policy itself: those drawn as unsupervised beforehand.
+
+    A supervised episode without a takeover is one that went well anyway, so counting it would flatter the
+    policy. Logs from before the "supervised" column only allow leaving out the episodes with a takeover.
+    """
+    return df[df["supervised" if "supervised" in df else "intervened_steps"] == 0]
+
+
+def run_robustness(runs, perturbations=("light", "camera", "floor", "object_color", "noise", "push", "outside"),
+                   episodes=100):
+    """Evaluates finished runs under perturbations.py's changes; one JSON each in DRIVE_ROOT/robustness/<run>/.
+
+    Results that exist are skipped, so the cell can be run again after a disconnect. The unchanged
+    conditions ("none") are in each run's own results.json.
+    """
+    workdir, drive, _ = _paths()
+    for i, name in enumerate(runs):
+        out = f"{drive}/robustness/{name}"
+        todo = [p for p in perturbations if not os.path.exists(f"{out}/{p}.json")]
+        print(f"\n=== {i + 1}/{len(runs)}: {name}: {', '.join(todo) if todo else 'already done'} ===", flush=True)
+        if not todo:
+            continue
+        if not os.path.exists(f"{drive}/{name}/DONE"):
+            print(f"[{name}] is not finished, skipping", flush=True)
+            continue
+        path = f"{drive}/{name}/settings.json"
+        saved = json.load(open(path)) if os.path.exists(path) else {}
+        settings = {**_defaults(saved.get("METHOD", "hilserl")), **saved}
+        env = _env({"METHOD": "hilserl", **settings}, XLA_PYTHON_CLIENT_MEM_FRACTION=".5")
+        args = f"--ckpt_dir {drive}/{name}/ckpt --episodes {episodes} --perturbations {','.join(todo)} --out {out}"
+        if settings.get("METHOD") == "conrft":
+            cwd = _conrft_workdir()
+            code = _run(f"source {cwd}/.venv/bin/activate && cd {cwd}/conrft/examples && "
+                        f"{_conrft_python()} {CONRFT_HERE}/evaluate_conrft.py --workdir {cwd} {args}", env, shell=True)
+        else:
+            code = _run(f"{workdir}/.venv/bin/python {HERE}/evaluate.py --workdir {workdir} {args}", env, shell=True)
+        if code != 0:
+            raise RuntimeError(f"[{name}] robustness test failed (exit code {code}); re-run the cell to continue")
+    print("\nrobustness tests finished", flush=True)
+
+
 def summarize(names=None, out_prefix=None):
     """Prints and saves a table of all finished runs and plots their learning curves."""
     import matplotlib.pyplot as plt
@@ -393,7 +445,7 @@ def summarize(names=None, out_prefix=None):
             row["train env steps"] = int(df["length"].sum())
             row["measured UTD"] = _measured_utd(drive, name, settings, row["train env steps"])
             row["intervention rate"] = round(float((df["intervened_steps"] > 0).mean()), 2)
-            own = df[df["intervened_steps"] == 0]
+            own = policy_alone(df)
             curves[name] = (own["env_steps"], own["succeed"].rolling(20, min_periods=1).mean())
         rows.append(row)
     table = pd.DataFrame(rows)
