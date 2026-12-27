@@ -10,8 +10,9 @@ Writes to OUT_DIR:
   runs.csv            one row per run: evaluation, learning speed, wall-clock, collapse
   groups.csv/.tex     mean over seeds per method and setting
   comparisons.csv     the report's comparisons with 95% confidence intervals
+  budgets.csv         HIL-SERL and ConRFT at the same short training budget (online steps, or hours with offline training)
   robustness.csv      success of the finished policies under changed conditions, per run
-  fig_cube, fig_peg, fig_ablations, fig_takeovers, fig_robustness   (.pdf and .png, IEEE column width)
+  fig_cube, fig_peg, fig_budgets, fig_ablations, fig_takeovers, fig_robustness   (.pdf and .png, IEEE column width)
 
 Definitions
   policy-alone success  success rate of the unsupervised training episodes (in logs from before the
@@ -21,6 +22,8 @@ Definitions
   lowest after 80%      lowest policy-alone success after that point; below 20% counts as a collapse
   expert steps          training steps in which the simulated human was in control
   online hours          time between logged episodes; gaps over 30 minutes (disconnects) are left out
+  total hours           online hours plus the offline training before them (estimated from its number of
+                        updates; 0 for HIL-SERL). This is compute time in simulation, not robot time.
 """
 import glob
 import json
@@ -39,6 +42,10 @@ WINDOW = 20
 THRESHOLD = 0.8
 COLLAPSE = 0.2
 BUDGETS = (5000, 10000, 20000, 30000)
+# Training budgets at which the two methods are compared: online env steps, and total hours.
+STEP_BUDGETS = {"cube": (5000, 7500, 10000, 12500, 15000, 20000, 30000), "peg": (3000, 5000, 7500, 10000, 15000, 20000, 30000, 50000)}
+HOUR_BUDGETS = {"cube": (0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4), "peg": (0.5, 1, 1.5, 2, 2.5, 3, 4, 6)}
+BUDGET_GROUPS = {"cube": ("cube_hilserl", "cube_conrft"), "peg": ("peg_hilserl", "peg_conrft")}
 MAX_GAP_S = 30 * 60
 PRETRAIN_STEPS_PER_S = 3.1  # ConRFT's offline speed on Colab, from the real-Octo test (L4) and the first queue (A100)
 
@@ -60,6 +67,7 @@ GROUPS = {
     "peg_cal": ("ConRFT offline, Cal-QL + BC", "peg", ["conrft_peg_cal_s42", "conrft_peg_cal_s43"]),
     "peg_conrft": ("HIL-ConRFT", "peg", ["conrft_peg_hil_s42", "conrft_peg_hil_s43"]),
     "peg_conrft_bc0": ("HIL-ConRFT, no online BC", "peg", ["conrft_peg_hil_bc0_s42", "conrft_peg_hil_bc0_s43"]),
+    "peg_conrft_bc05": ("HIL-ConRFT, online BC weight 0.5", "peg", ["conrft_peg_hil_bc05_s42", "conrft_peg_hil_bc05_s43"]),
     # Harder peg task: the hole anywhere in a 4x larger area, 5 demos. "supervised" = half of the episodes.
     "hard_none": ("HIL-SERL, no takeovers", "hard peg", ["pegw5_none_s42", "pegw5_none_s43", "pegw5_none_s44"]),
     "hard_random": ("HIL-SERL, takeovers at random times", "hard peg", ["pegw5_random_s42", "pegw5_random_s43", "pegw5_random_s44"]),
@@ -79,6 +87,7 @@ COMPARISONS = [
     ("Takeovers vs none, HIL-SERL cube", "cube_hilserl", "cube_hilserl_itv0"),
     ("Takeovers vs none, HIL-SERL peg", "peg_hilserl", "peg_hilserl_itv0"),
     ("Online BC vs none, ConRFT peg", "peg_conrft", "peg_conrft_bc0"),
+    ("Online BC 0.1 vs 0.5, ConRFT peg", "peg_conrft", "peg_conrft_bc05"),
     ("Octo pretrained vs scrambled, ConRFT cube", "cube_conrft", "cube_conrft_scrambled"),
     ("Takeovers when stuck vs none, HIL-SERL hard peg", "hard_stuck", "hard_none"),
     ("Takeovers when stuck vs at random, HIL-SERL hard peg", "hard_stuck", "hard_random"),
@@ -129,6 +138,13 @@ def policy_curve(df):
     y = own["succeed"].rolling(WINDOW).mean()
     keep = y.notna()
     return own["env_steps"][keep].to_numpy(), y[keep].to_numpy()
+
+
+def hours_at(df, steps, offline_hours):
+    """Total training hours when the run had done this many env steps (at the end of an episode)."""
+    gaps = np.diff(df["time"].to_numpy(dtype=float), prepend=float(df["time"].iloc[0]))
+    hours = offline_hours + np.where(gaps <= MAX_GAP_S, gaps, 0).cumsum() / 3600
+    return hours[np.searchsorted(df["env_steps"].to_numpy(), steps)]
 
 
 def value_at(x, y, step):
@@ -184,6 +200,8 @@ def load(drive):
                     "steps_to_80": int(x[reached[0]]) if len(reached) else None,
                     "lowest_after_80": float(y[reached[0]:].min()) if len(reached) else None,
                 })
+                row["total_hours_to_80"] = (float(hours_at(df, row["steps_to_80"], row["offline_hours_est"]))
+                                            if len(reached) else None)
                 row["collapsed"] = bool(row["lowest_after_80"] < COLLAPSE) if len(reached) else None
                 for b in BUDGETS:
                     row[f"success_at_{b // 1000}k"] = value_at(x, y, b)
@@ -209,6 +227,48 @@ def group_table(runs):
         row["reached_80"] = f"{int(g['steps_to_80'].notna().sum())}/{len(g)}" if row["online_hours"] is not None else None
         row["collapsed"] = f"{int((g['collapsed'] == True).sum())}/{len(g)}" if row["online_hours"] is not None else None  # noqa: E712
         out.append(row)
+    return pd.DataFrame(out)
+
+
+def budget_table(runs, logs):
+    """Policy-alone success of HIL-SERL and ConRFT after the same amount of training.
+
+    A run that ended before the budget keeps its last value. Empty: no 20 policy-alone episodes yet
+    (for ConRFT's total hours also: still in offline training).
+    """
+    out = []
+    for task, keys in BUDGET_GROUPS.items():
+        groups = [[r for r in runs[runs["group"] == k].itertuples() if r.run in logs] for k in keys]
+        if not all(groups):
+            continue
+
+        def rows(budget_type, budgets, axis):
+            for b in budgets:
+                a, c = [[100 * value_at(*axis(r), b) for r in g] for g in groups]
+                row = {"task": task, "budget_type": budget_type, "budget": b, "hilserl_mean": np.mean(a), "conrft_mean": np.mean(c),
+                       "difference": np.mean(c) - np.mean(a), "ci_low": None, "ci_high": None,
+                       "hilserl_seeds": " / ".join(f"{v:.0f}" for v in a), "conrft_seeds": " / ".join(f"{v:.0f}" for v in c)}
+                if min(len(a), len(c)) > 1 and not np.isnan(a + c).any():
+                    row["ci_low"], row["ci_high"] = welch(c, a) or (None, None)
+                out.append(row)
+
+        def by_hours(r):
+            x, y = policy_curve(logs[r.run])
+            return hours_at(logs[r.run], x, r.offline_hours_est), y
+
+        rows("online env steps", STEP_BUDGETS[task], lambda r: policy_curve(logs[r.run]))
+        rows("total hours", HOUR_BUDGETS[task], by_hours)
+        for name, column in (("online env steps to 80%", "steps_to_80"), ("total hours to 80%", "total_hours_to_80")):
+            a, c = [[getattr(r, column) for r in g] for g in groups]
+            if pd.isna(a + c).any():
+                continue
+            fmt = ".0f" if column == "steps_to_80" else ".2f"
+            row = {"task": task, "budget_type": name, "hilserl_mean": np.mean(a), "conrft_mean": np.mean(c),
+                   "difference": np.mean(c) - np.mean(a),
+                   "hilserl_seeds": " / ".join(f"{v:{fmt}}" for v in a), "conrft_seeds": " / ".join(f"{v:{fmt}}" for v in c)}
+            if min(len(a), len(c)) > 1:
+                row["ci_low"], row["ci_high"] = welch(c, a) or (None, None)
+            out.append(row)
     return pd.DataFrame(out)
 
 
@@ -323,9 +383,9 @@ def fig_peg(runs, logs, out):
     """Every peg run on its own: the collapse is a property of single runs and disappears in a mean."""
     fig, axes = plt.subplots(1, 2, figsize=(7.16, 2.1), sharey=True)
     panels = (("HIL-SERL", (("peg_hilserl", BLUE), ("peg_hilserl_itv0", AQUA))),
-              ("HIL-ConRFT", (("peg_conrft", ORANGE), ("peg_conrft_bc0", "#6a4ce2"))))
+              ("HIL-ConRFT", (("peg_conrft", ORANGE), ("peg_conrft_bc0", "#6a4ce2"), ("peg_conrft_bc05", AQUA))))
     names = {"peg_hilserl": "with takeovers", "peg_hilserl_itv0": "no takeovers",
-             "peg_conrft": "with online BC", "peg_conrft_bc0": "no online BC"}
+             "peg_conrft": "with online BC", "peg_conrft_bc0": "no online BC", "peg_conrft_bc05": "online BC 0.5"}
     for ax, (title, keys) in zip(axes, panels):
         for key, color in keys:
             for i, r in enumerate(runs[runs["group"] == key].itertuples()):
@@ -341,11 +401,45 @@ def fig_peg(runs, logs, out):
     _save(fig, out, "fig_peg")
 
 
+def fig_budgets(runs, logs, out):
+    """Every seed of both methods against online steps (left) and total training hours (right)."""
+    tasks = [t for t, keys in BUDGET_GROUPS.items() if all(any(r in logs for r in runs[runs["group"] == k]["run"]) for k in keys)]
+    if not tasks:
+        return
+    fig, axes = plt.subplots(len(tasks), 2, figsize=(7.16, 1.95 * len(tasks) + 0.25), sharey=True, squeeze=False)
+    for row, task in zip(axes, tasks):
+        offline, last = 0.0, 0.0
+        for key, color in zip(BUDGET_GROUPS[task], (BLUE, ORANGE)):
+            for i, r in enumerate(runs[runs["group"] == key].itertuples()):
+                if r.run not in logs:
+                    continue
+                x, y = policy_curve(logs[r.run])
+                hours = hours_at(logs[r.run], x, r.offline_hours_est)
+                offline, last = max(offline, r.offline_hours_est), max(last, hours[-1])
+                for ax, xs in zip(row, (x, hours)):
+                    ax.plot(xs, y, color=color, lw=1.2, ls=("-", "--", ":")[i % 3], label=GROUPS[key][0] if i == 0 else None)
+        _curve_axes(row[0], 30000 if task == "cube" else 50000)
+        _curve_axes(row[1], last)
+        row[1].xaxis.set_major_formatter(lambda v, _: f"{v:g}")
+        row[1].set_xlabel("Training hours, offline included", fontsize=7.5, color=INK)
+        shade = row[1].axvspan(0, offline, color=ORANGE, alpha=0.12, lw=0)
+        name = {"cube": "Cube lift", "peg": "Peg insertion"}[task]
+        row[0].set_title(f"{name}, by online steps", fontsize=8, color=INK, loc="left")
+        row[1].set_title(f"{name}, by total training time", fontsize=8, color=INK, loc="left")
+        row[0].set_ylabel("Policy-alone success (%)", fontsize=7.5, color=INK)
+    handles, labels = axes[0][0].get_legend_handles_labels()
+    fig.legend(handles + [shade], labels + ["ConRFT's offline training"], fontsize=7, frameon=False, loc="lower center",
+               bbox_to_anchor=(0.5, 0.99), ncol=3, labelcolor=INK)
+    fig.tight_layout(w_pad=1.5)
+    _save(fig, out, "fig_budgets")
+
+
 def fig_ablations(runs, out):
     """Final success of ConRFT without each of its parts; one dot per seed with its Wilson interval."""
     rows = [("cube", "cube_conrft", "Full HIL-ConRFT"), ("cube", "cube_from_sft", "no Cal-QL pretraining"),
             ("cube", "cube_conrft_scrambled", "no Octo pretraining"), ("cube", "cube_conrft_itv0", "no takeovers"), ("cube", "cube_hgdagger", "no RL (HG-DAgger)"),
-            ("peg", "peg_conrft", "Full HIL-ConRFT"), ("peg", "peg_conrft_bc0", "no online BC")]
+            ("peg", "peg_conrft", "Full HIL-ConRFT"), ("peg", "peg_conrft_bc0", "no online BC"),
+            ("peg", "peg_conrft_bc05", "online BC weight 0.5")]
     rows = [r for r in rows if (runs["group"] == r[1]).any()]
     if not rows:
         return
@@ -429,6 +523,10 @@ def main(drive, out):
     write_tex(groups, f"{out}/groups.tex")
     fig_cube(runs, logs, out)
     fig_peg(runs, logs, out)
+    budgets = budget_table(runs, logs)
+    if len(budgets):
+        budgets.to_csv(f"{out}/budgets.csv", index=False)
+        fig_budgets(runs, logs, out)
     fig_ablations(runs, out)
     fig_takeovers(runs, logs, out)
     robustness = robustness_table(drive, runs)
