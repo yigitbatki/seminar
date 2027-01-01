@@ -88,6 +88,10 @@ HIL-SERL trains on a 6 GB laptop GPU; ConRFT's offline stage needs more than 6 G
 Prepared but not run: `conrft-sim/report-runs/ConRFT_D_takeover_timing.ipynb` and
 `conrft-sim/report-runs/ConRFT_C_peg_seed43.ipynb` (replaced by `ConRFT_E_peg_bc_weight.ipynb`).
 
+## Use of AI tools
+I used an AI assistant (Claude) to help write and debug the code and notebooks in this repository, to
+start and monitor the Colab runs, and to run the analysis. I chose the experiments and checked the results.
+
 ## What is in this repository and what comes from upstream
 This repository holds only the files written for this project: the simulated tasks and scripted expert,
 the ConRFT sim config and patches, the HIL-SERL patches (`mappings.patch`, `utd_lock.patch`,
