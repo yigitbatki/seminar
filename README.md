@@ -1,18 +1,102 @@
-# Simulated HIL-SERL and ConRFT on a Franka cube-lift task
+# HIL-SERL vs ConRFT in simulation: reproduction and follow-up experiments
 
-Code bonus for the TUM seminar on Robotics Science and Systems Intelligence. It reproduces two
-human-in-the-loop RL methods for robot manipulation in simulation instead of on a real Franka arm:
+Code bonus for the TUM seminar on Robotics Science and Systems Intelligence (winter term 2026/27).
+I reproduce two human-in-the-loop reinforcement learning methods for robot manipulation in simulation
+instead of on a real Franka arm, compare them on the same tasks, and test several of their claims:
 
 - **HIL-SERL**: Luo et al., *Precise and Dexterous Robotic Manipulation via Human-in-the-Loop Reinforcement Learning* (2024). [paper](https://arxiv.org/abs/2410.21845), [code](https://github.com/rail-berkeley/hil-serl)
 - **ConRFT**: Chen et al., *ConRFT: A Reinforced Fine-tuning Method for VLA Models via Consistency Policy* (2025). [paper](https://arxiv.org/abs/2502.05450), [code](https://github.com/cccedric/conrft)
 
-The task is SERL's MuJoCo `franka_sim` PandaPickCube: lift a cube by 10 cm from camera images
-(front and wrist) plus gripper state, with a sparse success reward. A scripted expert with privileged
-state replaces the human with the SpaceMouse: it records the demos and takes over during online
-training (`info["intervene_action"]`, in a configurable fraction of episodes).
+**Results: [results/RESULTS.md](results/RESULTS.md)** (tables, figures, and which paper claims did or did not reproduce).
 
-This repository holds only my files. The setup scripts clone the upstream code at pinned commits and
-copy my task in, so nothing upstream is vendored here.
+## What I did
+1. **One shared simulated task for both methods.** Both papers need a real robot and a human with a
+   SpaceMouse. I built a task on SERL's MuJoCo `franka_sim` Panda (`hilserl/experiments/sim_pick_cube/sim_env.py`)
+   that both codebases use unchanged: camera images (front + wrist) and gripper state in, 7-D actions out,
+   sparse success reward. A scripted expert with privileged state and action noise replaces the human:
+   it records the 20 demos and takes over during online training (`info["intervene_action"]`), in a
+   configurable share of episodes or only when the robot is stuck.
+   Two tasks: **cube lift** (lift a randomly placed cube by 10 cm) and **peg insertion**
+   (a 20 mm peg into a 22 mm hole, about 1 mm clearance per side, randomly placed).
+2. **Ported ConRFT to this task.** ConRFT's public code only ships real-robot configs. I wrote a sim
+   config (`conrft-sim/experiments/sim_pick_cube/config.py`) and patches (`conrft-sim/apply_patches.py`)
+   for two broken imports, an extra GPU copy of the agent, a guaranteed final pretraining checkpoint
+   and an HG-DAgger baseline flag (`--bc_demo_only`), plus GPU-memory fixes so the Octo agent fits on a Colab GPU.
+3. **Made the comparison fair and the runs resumable.** Same cube/hole positions, expert, takeover rate,
+   10 Hz control, online budget and 100 fixed test episodes for both methods; an update-to-data lock
+   (`hilserl/utd_lock.patch`) so a fast GPU does not change the number of gradient updates per env step;
+   checkpoints and replay buffers mirrored to Google Drive so a Colab disconnect only costs minutes.
+4. **Ran 39 training runs** (both methods, 1–3 seeds per setting), a robustness test of the finished
+   policies under 7 changed conditions, a linear probe of Octo's embedding, and an analysis script
+   that computes all tables, confidence intervals and figures from the logs.
+
+### Main findings (details and limits in [results/RESULTS.md](results/RESULTS.md))
+- Both methods solve both tasks: cube HIL-SERL 88 ± 12% vs HIL-ConRFT 96 ± 2% (3 seeds, difference not
+  conclusive), peg 100% vs 97%; both policies finish about twice as fast as the scripted expert.
+- **Reproduced:** RL clearly beats HG-DAgger with the same data (+68 points [50, 86]); ConRFT's online
+  stage lifts a weak offline policy (9% → 96%); pretrained Octo matters (scrambled weights: 32% vs 97%, 2 seeds).
+- **Not reproduced:** ConRFT's large lead over HIL-SERL at a short budget. In my runs HIL-SERL is ahead
+  until about 15k online steps and the two are level afterwards; with offline training counted, HIL-SERL
+  reaches 80% after 0.75 h vs 3.1 h.
+- **Not supported:** removing ConRFT's online BC term did not cause a collapse (1 seed); Cal-QL
+  pretraining gave no measurable benefit over plain BC as a starting point.
+- ConRFT's frozen Octo features did not make it more robust: changed lighting or floor texture drop it
+  to 0–14%, while HIL-SERL keeps 21–98%.
+
+## How to rerun it
+Everything runs either on **Google Colab** (no local install) or on a **Linux machine with an NVIDIA GPU**.
+The setup scripts clone the upstream repositories at pinned commits and apply my patches, so nothing
+upstream is copied into this repository.
+
+### On Colab (recommended)
+Open a notebook straight from GitHub (File → Open notebook → GitHub → `yigitbatki/seminar`), pick a GPU
+runtime with High RAM (L4 or A100; not G4, whose Blackwell GPU does not work with the pinned jax 0.4.20 / CUDA 11),
+and *Run all*. Runs are stored in your Google Drive under `MyDrive/hilserl-runs/`; after a disconnect,
+*Run all* again with the same run name and it resumes.
+
+| Step | Notebook | Time on an L4 |
+|---|---|---|
+| 1. HIL-SERL: install, 20 demos, one 30k-step training run, evaluation, video | `hilserl/HILSERL_sim_colab.ipynb` | ~15 min install and demos + ~2 h per run |
+| 2. ConRFT: Octo memory test, offline Cal-ConRFT (20k), online HIL-ConRFT (30k), evaluation (needs the demos of step 1 in Drive) | `conrft-sim/ConRFT_sim_colab.ipynb` | ~2 h offline + ~2.7 h online per run |
+| 3. Tables and figures from all finished runs (CPU runtime) | `report/Report_analysis_colab.ipynb` | a few minutes |
+
+For a quick check that everything installs and trains, set the notebook's target env steps to a few
+thousand: the learning curves start rising after about 5k (peg) to 10k (cube) online steps.
+
+### On a Linux GPU machine
+See `hilserl/README.md` and `conrft-sim/README.md`. In short:
+```bash
+git clone https://github.com/yigitbatki/seminar.git seminar-repo
+bash seminar-repo/hilserl/setup.sh ~/hilserl-work          # HIL-SERL: clone at pinned commits, patch, install
+bash seminar-repo/conrft-sim/setup.sh gpu ~/conrft-sim-work  # ConRFT
+```
+HIL-SERL trains on a 6 GB laptop GPU; ConRFT's offline stage needs more than 6 GB of GPU memory.
+
+### Which notebook produced which result
+| Result in RESULTS.md | Notebook (experiment queue) |
+|---|---|
+| 1. Main comparison, cube and peg; 2. short budgets | `hilserl/HILSERL_sim_colab.ipynb`, `conrft-sim/ConRFT_sim_colab.ipynb` |
+| 3. Peg without online BC | `conrft-sim/report-runs/ConRFT_B_session1_peg_bc0.ipynb` |
+| 3. HG-DAgger, start from SFT, no takeovers (seed 42) | `conrft-sim/report-runs/ConRFT_B_session2_cube_ablations.ipynb` |
+| 3. HG-DAgger and start from SFT, seeds 43/44 | `conrft-sim/report-runs/ConRFT_C_cube_seeds43_44.ipynb` |
+| 3. Scrambled Octo and the embedding probe | `conrft-sim/report-runs/ConRFT_D_scrambled_octo.ipynb` (`conrft-sim/octo_probe.py`) |
+| 4. Robustness | `report/Robustness_test_colab.ipynb` |
+| 5. Takeover timing | `hilserl/report-runs/HILSERL_D_takeover_timing.ipynb` |
+| Online BC weight 0.5, second ConRFT peg seeds (still running) | `conrft-sim/report-runs/ConRFT_E_peg_bc_weight.ipynb` |
+| All tables and figures | `report/Report_analysis_colab.ipynb` (`report/report_analysis.py`) |
+
+Prepared but not run: `conrft-sim/report-runs/ConRFT_D_takeover_timing.ipynb` and
+`conrft-sim/report-runs/ConRFT_C_peg_seed43.ipynb` (replaced by `ConRFT_E_peg_bc_weight.ipynb`).
+
+## What is in this repository and what comes from upstream
+This repository holds only the files written for this project: the simulated tasks and scripted expert,
+the ConRFT sim config and patches, the HIL-SERL patches (`mappings.patch`, `utd_lock.patch`,
+`resnet_scratch_encoder.patch`), setup, training, evaluation, video and analysis scripts, and the Colab notebooks.
+The learning algorithms themselves (SAC/RLPD in HIL-SERL, the consistency policy and Cal-QL in ConRFT),
+the Octo-small model and the `franka_sim` simulator come from the upstream repositories, which the setup
+scripts clone at these commits:
+`rail-berkeley/hil-serl` @ `c32939b`, `rail-berkeley/serl` @ `1fa2af7` (for `franka_sim`), and `cccedric/conrft` @ `a779fde`
+and its Octo fork `cccedric/octo` @ `e454c7a`.
 
 ## Layout
 | Path | What it is |
@@ -31,83 +115,13 @@ copy my task in, so nothing upstream is vendored here.
 | `conrft-sim/` | ConRFT (Octo-small backbone) on the shared task: `setup.sh` (pinned clones, `apply_patches.py`), resumable `run_conrft.sh`, `evaluate_conrft.py`, `octo_test.sh` and a Colab notebook. See `conrft-sim/README.md` |
 | `conrft-sim/report-runs/` | Colab notebooks for the follow-up ConRFT runs: online BC off or at 0.5, HG-DAgger, SFT start, no takeovers, and their extra seeds; a scrambled Octo (no pretraining); takeover timing |
 | `conrft-sim/octo_probe.py` | How well the cube or hole position can be read off Octo's embedding, pretrained vs scrambled |
+| `results/` | `RESULTS.md` with all result tables and the paper-claim check; `figures/` with the analysis figures |
 | `report/` | `Report_analysis_colab.ipynb` (CPU runtime) and `report_analysis.py`: tables with confidence intervals, learning speed and figures from all finished runs in Google Drive. `Robustness_test_colab.ipynb` (GPU): the trained policies of both methods under changed light, camera, colors, action noise, a jumping target and new start positions |
 | `hilserl/cube_positions_from_demos.py` | Recovers each demo's cube position (run 2's demos predate seeded cubes), so ConRFT's demos can use the same 20 cubes |
 
-## Quickstart: HIL-SERL
-```bash
-bash hilserl/setup.sh ~/hilserl-work            # clone, patch, copy, install
-cd ~/hilserl-work/hil-serl/examples
-source ~/hilserl-work/.venv/bin/activate && unset PYTHONPATH
-N_DEMOS=20 bash experiments/sim_pick_cube/run_record_demos.sh
-export DEMO_PATH=$(ls $PWD/demo_data/sim_pick_cube_*.pkl | tail -1)
-# short smoke test (learner + actor on one GPU):
-MAX_ENV_STEPS=2000 MAX_MIN=20 bash ~/hilserl-work/smoke_test.sh smoke1
-# or start them yourself in two shells:
-XLA_PYTHON_CLIENT_MEM_FRACTION=.72 bash experiments/sim_pick_cube/run_learner.sh
-XLA_PYTHON_CLIENT_MEM_FRACTION=.15 bash experiments/sim_pick_cube/run_actor.sh
-```
-Long run that can be stopped and resumed (re-run the same command to continue):
-```bash
-DEMO_PATH=... RUN_DIR=~/hilserl-runs/run1 SYNC_DIR=/path/to/backup/run1 TARGET_ENV_STEPS=30000 \
-  bash ~/seminar-repo/hilserl/run_training.sh
-```
-On Colab, open `hilserl/HILSERL_sim_colab.ipynb` (GPU runtime: L4 or A100, High RAM) and *Run all*; after a
-disconnect, *Run all* again with the same `RUN_NAME`. G4 (Blackwell) does not work with jax 0.4.20 / CUDA 11.
+## Setup notes
 
-Task settings: 2 cameras at 128×128 (`front`, `wrist`), 7-D actions with a learned gripper
-(`single-arm-learned-gripper`, grasp DQN critic), reward 1 on success and 0 otherwise, episode ends on
-success or after 100 steps, frozen pretrained ResNet-10 encoder, RLPD with 50/50 demo/online batches.
-Environment variables: `HILSERL_SIM_MODE` (`demo`/`online`), `HILSERL_SIM_INTERVENE_PROB` (0.2),
-`HILSERL_SIM_BUFFER` (20000), `HILSERL_SIM_BATCH_SIZE` (256), `HILSERL_SIM_CKPT_PERIOD` (2000),
-`HILSERL_SIM_EPISODE_LOG` (CSV path), `HILSERL_SIM_HZ` (10).
-
-Experiment settings (defaults = run 2): `HILSERL_SIM_SEED` (42; cube positions, expert and networks),
-`HILSERL_SIM_CUBE_RANGE` (`default` x 0.25–0.55 m, y ±0.25 m; `wide` x 0.25–0.60 m, y ±0.32 m, 1.5x the
-area, limited by the front camera's view and by the arm not reaching cubes right in front of its base),
-`HILSERL_SIM_DISCOUNT` (0.97), `HILSERL_SIM_CTA_RATIO` (2), `HILSERL_SIM_ENCODER` (`resnet-pretrained` |
-`resnet`), `HILSERL_SIM_EXPERT_NOISE` (0.1), `HILSERL_SIM_TAKEOVER_STEPS` (0 = to the end of the episode),
-`HILSERL_SIM_TAKEOVER_WHEN` (`random` step | `stuck`: no progress for 10 steps),
-`HILSERL_SIM_LIFT_HEIGHT` (0.1), `HILSERL_SIM_MAX_EPISODE_STEPS` (100). In the notebook they are cell 1
-settings, or per-entry overrides in the experiment queue (cell 9).
-
-`HILSERL_SIM_TASK` (`pick_cube`) selects the task; both methods share it. `peg_insert` mirrors
-HIL-SERL's pregrasped insertion tasks: a 20 x 20 mm peg held in the gripper goes 20 mm into a 22 x 22 mm
-hole whose position changes each episode (x 0.45–0.55 m, y ±0.10 m; `wide`: x 0.40–0.60 m, y ±0.20 m). Actions move at most 2 cm, the
-grasp entry has no effect, and 0.1 s of simulated time passes per step. It records its own demos, with
-expert noise 0.05.
-
-`HILSERL_SIM_HZ` caps the actor at 10 env steps/s, the real Franka's control rate. On a fast GPU the
-uncapped simulator (~80 steps/s on a Colab L4) would outrun the learner and leave far fewer gradient
-updates per env step than in the paper; the cap keeps it near one. Set it to 0 to disable (demo
-recording runs uncapped).
-
-The cap only helps while the learner keeps up with it, so on a slower runtime the ratio still drops.
-`HILSERL_SIM_UTD` (1, 0 = off) adds a lock: the actor waits whenever it is more than
-`HILSERL_SIM_UTD_SLACK` (500, keep it above `training_starts`) env steps ahead of learner updates / UTD.
-It holds the actor back only;
-it does not stop a faster learner from going above the ratio. ConRFT's online stage uses the same lock.
-Queue setting `UTD`; the results table shows it (runs without it as "UTD unlocked") and the measured
-ratio, final learner checkpoint / env steps.
-
-## Quickstart: ConRFT
-ConRFT uses the same task file as HIL-SERL (`hilserl/experiments/sim_pick_cube/sim_env.py`), so cube
-positions, expert, interventions, 10 Hz rate and evaluation cubes are identical. Stages: SFT and
-Cal-ConRFT (offline on the demos), then HIL-ConRFT (online with interventions) from a pretraining
-checkpoint; HG-DAgger as a baseline. See `conrft-sim/README.md`.
-```bash
-bash conrft-sim/setup.sh gpu ~/conrft-sim-work
-source ~/conrft-sim-work/.venv/bin/activate && cd ~/conrft-sim-work/conrft/examples
-MUJOCO_GL=egl python test_sim_env.py --episodes 5
-N_DEMOS=20 bash experiments/sim_pick_cube/run_record_demos.sh
-export DEMO_PATH=$(ls $PWD/demo_data/sim_pick_cube_20_demos_*.pkl | tail -1)
-STAGE=pretrain RUN_DIR=~/runs/cal bash ~/seminar-repo/conrft-sim/run_conrft.sh        # needs > 6 GB GPU memory
-STAGE=online RUN_DIR=~/runs/hil INIT_CKPT=~/runs/cal/ckpt/checkpoint_20000 bash ~/seminar-repo/conrft-sim/run_conrft.sh
-```
-On Colab, `conrft-sim/ConRFT_sim_colab.ipynb` (A100, High RAM) runs a short real-Octo memory/speed
-test and then an experiment queue; its results join the HIL-SERL runs in one summary table.
-
-## Tested on
+### Tested on
 RTX 3060 Laptop GPU (6 GB), 16 CPU threads, Windows + WSL2 (Ubuntu, 7 GB RAM), driver 546.80, 24 Oct 2026.
 
 | Step | HIL-SERL | ConRFT |
@@ -123,7 +137,7 @@ After 2k env steps the HIL-SERL policy had not succeeded on its own yet (0/17 no
 episodes; all 6 expert takeovers succeeded), which is expected that early. At this speed 30k env steps
 take about 3 h and 50k about 5 h.
 
-## Known limits
+### Known setup limits
 - **ConRFT pretraining does not fit in 6 GB of GPU memory**, even at batch size 32. The Octo agent's
   train state carries the T5-base text encoder (its 32128×768 embedding shows up repeatedly in XLA's
   peak buffers), so memory is dominated by parameters and optimizer state, not by the batch. Use a GPU
