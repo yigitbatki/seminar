@@ -80,7 +80,9 @@ All paths and limits are environment variables read by `cluster/env.sh`; set the
 ## What was tested
 On 2 January 2027 I ran `cluster/setup.sh` and a short queue (HIL-SERL, ConRFT offline and online) from a
 fresh clone on a CPU-only Linux machine, with software rendering and a tiny stand-in Octo (`DEVICE=cpu
-CONRFT_TINY_OCTO=1 MUJOCO_GL=osmesa`). That checks installation, demo recording, training, checkpointing,
-evaluation and the queue logic. The GPU path with the real Octo-small was used for all results (on Colab
+CONRFT_TINY_OCTO=1 MUJOCO_GL=osmesa`). All three runs trained, saved checkpoints, were evaluated and marked
+finished, and `cluster/analyze.sh` installed its environment and ran. That checks installation, demo
+recording, training, checkpointing, evaluation and the queue logic (the update-to-data lock was off for
+this test, because a CPU learner is far too slow for it). The GPU path with the real Octo-small was used for all results (on Colab
 L4/A100 with the same scripts underneath), but these cluster wrappers themselves have not been run on a GPU
 cluster.

@@ -104,8 +104,8 @@ queue, see `hilserl/README.md` and `conrft-sim/README.md`.
 ### What was tested from a clean start
 On 2 January 2027 I cloned the repository fresh and ran `cluster/setup.sh` and a short queue
 (HIL-SERL, then ConRFT offline and online, each with evaluation) on a CPU-only Linux machine, with software
-rendering and a tiny stand-in for Octo. This checks the installation, demo recording, training, checkpoints,
-evaluation and queue logic. It does not check GPU speed or memory, or the real Octo-small download. All
+rendering and a tiny stand-in for Octo. All three runs trained, saved checkpoints, were evaluated and finished. This checks the
+installation, demo recording, training, checkpoints, evaluation and queue logic. It does not check GPU speed or memory, or the real Octo-small download. All
 results were produced on Colab GPUs (L4/A100) with the same scripts underneath; the Colab notebooks were
 used throughout the project but not re-run from scratch after the last changes, and the cluster wrappers
 have not been run on a GPU cluster.
