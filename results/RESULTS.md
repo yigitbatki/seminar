@@ -54,7 +54,7 @@ difference +2.35 h [2.05, 2.64]. On the peg ConRFT reached 80% slightly earlier 
 | none (reference) | 3 | 96.3 ± 1.5 | 33.2 | |
 | no RL: HG-DAgger on demos + takeovers | 3 | 25.7 ± 8.7 (28 / 33 / 16) | 71.5 | RL − HG-DAgger +67.7 [49.8, 85.6]: conclusive |
 | start from SFT instead of Cal-ConRFT | 3 | 93.3 ± 5.0 | 33.4 | +3.0 [−8.3, 14.3] for Cal-QL: no measurable benefit |
-| Octo weights scrambled (no pretraining) | 2 | 32.0 ± 36.8 (58 / 6) | 59.9 | pretraining matters for online learning (2 seeds) |
+| Octo weights scrambled (no pretraining) | 2 | 32.0 ± 36.8 (58 / 6) | 59.9 | pretraining seems to matter for online learning; 2 seeds, interval includes 0 |
 | no takeovers | 1 | 99 [95, 100] | 30.1 | no measurable benefit from takeovers (ceiling) |
 | peg: online BC weight 0 instead of 0.1 | 2 | 99.0 ± 1.4 (100 / 98) | 27.7 | BC 0.1 − none −0.5 [−9.5, 8.5]; no collapse without the online BC term |
 | peg: online BC weight 0.5 (the paper's value) instead of 0.1 | 1 | 99 [95, 100] | 29.1 | same as 0.1 |
@@ -76,7 +76,7 @@ badly scaled inputs rather than missing knowledge.
 | HIL-SERL peg, mean of 2 | 100 | 93 | 100 | 98 | 5 | 100 | 100 | 92 |
 
 The frozen pretrained Octo did not make ConRFT more robust: light and floor changes nearly break it in
-every seed and on both tasks. This is not a clean test of Octo alone, because image size, encoder and
+all four ConRFT policies tested (three cube seeds, one peg seed). This is not a clean test of Octo alone, because image size, encoder and
 training recipe differ between the two codebases.
 
 ![Robustness](figures/robustness.png)
@@ -101,8 +101,8 @@ of random help (−5.9k [−9.2k, −2.7k]) at the same learning speed.
 |---|---|---|
 | RL beats HG-DAgger with the same data (both papers) | +67.7 [49.8, 85.6] points, 3 seeds | yes |
 | The learned policy is faster than the human (both papers) | 33 vs 60 steps (cube), 28 vs 35 (peg) | yes |
-| ConRFT's online stage lifts a weak offline policy | 9 → 96% (cube), 5 → 97% (peg) | yes |
-| A pretrained VLA speeds up learning (ConRFT) | scrambled Octo 32% vs 97% (2 seeds) | yes |
+| ConRFT's online stage lifts a weak offline policy | 9 → 96% (cube, 3 seeds), 5.5 → 98.5% (peg, 2 seeds) | yes |
+| Pretrained Octo features matter for ConRFT's online stage | scrambled 32% vs 97% (2 seeds: one learned late, one never) | suggested, not conclusive |
 | ConRFT beats HIL-SERL at the same short budget (ConRFT: 96.3% vs 31.9%) | HIL-SERL ahead until ~15k steps, then level | no |
 | Cal-QL pretraining is a better start than SFT (ConRFT) | +3.0 [−8.3, 14.3] points | not shown |
 | The online BC term prevents collapse (ConRFT) | BC weight 0: 99%, no collapse below 20% (2 seeds; one dip to 50%, recovered) | not supported |
@@ -110,6 +110,9 @@ of random help (−5.9k [−9.2k, −2.7k]) at the same learning speed.
 
 Side finding: the ConRFT paper gives an online BC weight of 0.5, while the authors' released training
 script uses 0.1. My online ConRFT runs used 0.1, as in the released code, except one peg run at 0.5 (99%).
+A second mismatch: the paper stores human takeovers only in the demo buffer, while the released code
+(`train_conrft_octo.py` at `a779fde`) puts every transition in the online buffer and the takeover ones
+in the demo buffer as well. My runs use the released code.
 
 ## Limits
 - Simulation with two simple tasks and a scripted expert with noise instead of a human; the papers used

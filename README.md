@@ -34,7 +34,9 @@ instead of on a real Franka arm, compare them on the same tasks, and test severa
 - Both methods solve both tasks: cube HIL-SERL 88 ± 12% vs HIL-ConRFT 96 ± 2% (3 seeds, difference not
   conclusive), peg 100% vs 98.5% (2 seeds each); both policies finish about twice as fast as the scripted expert.
 - **Reproduced:** RL clearly beats HG-DAgger with the same data (+68 points [50, 86]); ConRFT's online
-  stage lifts a weak offline policy (9% → 96%); pretrained Octo matters (scrambled weights: 32% vs 97%, 2 seeds).
+  stage lifts a weak offline policy (9% → 96%).
+- **Suggested, not conclusive:** pretrained Octo features matter for ConRFT's online stage (scrambled
+  weights: 32% vs 97%, 2 seeds, one of which learned late and one never).
 - **Not reproduced:** ConRFT's large lead over HIL-SERL at a short budget. In my runs HIL-SERL is ahead
   until about 15k online steps and the two are level afterwards; with offline training counted, HIL-SERL
   reaches 80% after 0.75 h vs 3.1 h.
@@ -44,33 +46,69 @@ instead of on a real Franka arm, compare them on the same tasks, and test severa
   to 0–14%, while HIL-SERL keeps 21–98%.
 
 ## How to rerun it
-Everything runs either on **Google Colab** (no local install) or on a **Linux machine with an NVIDIA GPU**.
+There are two routes. Both use the same scripts underneath and write runs in the same format, so the
+analysis works on either.
+
+- **Google Colab**: nothing to install, runs in the browser with the results in your Google Drive.
+- **Your own GPU machine or cluster**: any Linux machine with an NVIDIA GPU, no root access needed,
+  optional SLURM job. See [`cluster/README.md`](cluster/README.md) for the full requirements and steps.
+
 The setup scripts clone the upstream repositories at pinned commits and apply my patches, so nothing
 upstream is copied into this repository.
 
-### On Colab (recommended)
-Open a notebook straight from GitHub (File → Open notebook → GitHub → `yigitbatki/seminar`), pick a GPU
-runtime with High RAM (L4 or A100; not G4, whose Blackwell GPU does not work with the pinned jax 0.4.20 / CUDA 11),
-and *Run all*. Runs are stored in your Google Drive under `MyDrive/hilserl-runs/`; after a disconnect,
-*Run all* again with the same run name and it resumes.
-
-| Step | Notebook | Time on an L4 |
+### What you need
+| | HIL-SERL | ConRFT |
 |---|---|---|
-| 1. HIL-SERL: install, 20 demos, one 30k-step training run, evaluation, video | `hilserl/HILSERL_sim_colab.ipynb` | ~15 min install and demos + ~2 h per run |
-| 2. ConRFT: Octo memory test, offline Cal-ConRFT (20k), online HIL-ConRFT (30k), evaluation (needs the demos of step 1 in Drive) | `conrft-sim/ConRFT_sim_colab.ipynb` | ~2 h offline + ~2.7 h online per run |
-| 3. Tables and figures from all finished runs (CPU runtime) | `report/Report_analysis_colab.ipynb` | a few minutes |
+| GPU | NVIDIA, 8 GB or more (Colab T4 works) | NVIDIA, 24 GB tested (Colab L4), 40 GB (A100); does not fit in 6 GB, 16 GB untested |
+| GPU generation | up to Hopper (H100); **not Blackwell** (B100/B200, RTX 50xx, Colab G4) because of the pinned jax 0.4.20 / CUDA 11 | same |
+| RAM | 16 GB | 32 GB or more recommended (tested with 53 GB) |
+| Disk | about 15 GB for both environments and models, plus up to 3 GB per running run and about 0.4 GB per finished run | |
+| Time per run on an L4 | cube ~2 h, peg ~1.6-3.4 h | offline ~1.8 h, then online cube ~2.7 h, peg ~4.5 h |
 
-For a quick check that everything installs and trains, set the notebook's target env steps to a few
-thousand: the learning curves start rising after about 5k (peg) to 10k (cube) online steps.
+All 43 runs take about 120 GPU hours in total. A smoke test takes about 15 minutes.
 
-### On a Linux GPU machine
-See `hilserl/README.md` and `conrft-sim/README.md`. In short:
+### Route 1: Google Colab
+1. Open a notebook straight from GitHub: in Colab, *File → Open notebook → GitHub*, enter `yigitbatki/seminar`.
+2. *Runtime → Change runtime type*: a GPU and **High RAM**. A T4 is enough for HIL-SERL and is on the free
+   tier (slower, about as fast as a laptop RTX 3060). For ConRFT use an L4 or A100, which need Colab Pro or
+   pay-as-you-go compute units. Do not pick G4.
+3. *Runtime → Run all*. The notebook asks for access to your Google Drive. Runs are stored in
+   `MyDrive/hilserl-runs/` (about 2.5 GB while a run is going, 0.35 GB once it is finished).
+4. After a disconnect or the 24 h session limit, open the notebook again and *Run all*: finished runs are
+   skipped and the current run resumes from its last checkpoint.
+
+| Order | Notebook | What it does |
+|---|---|---|
+| 1 | `hilserl/HILSERL_sim_colab.ipynb` | installs HIL-SERL (~5 min), checks the GPU and simulator, records the 20 base demos, trains one run and evaluates it, records a video; cell 9 is the experiment queue |
+| 2 | `conrft-sim/ConRFT_sim_colab.ipynb` | installs ConRFT, runs a short real-Octo memory and speed test, then its experiment queue (needs the demos from step 1 in Drive) |
+| 3 | notebooks in `*/report-runs/` and `report/Robustness_test_colab.ipynb` | the follow-up experiments (table below) |
+| 4 | `report/Report_analysis_colab.ipynb` (CPU runtime is enough) | all tables and figures from the finished runs in Drive |
+
+For a quick check that everything installs and trains, set `TARGET_ENV_STEPS` in the first notebook to
+2,000 (about 15 minutes with setup).
+
+### Route 2: your own GPU machine or cluster
 ```bash
-git clone https://github.com/yigitbatki/seminar.git seminar-repo
-bash seminar-repo/hilserl/setup.sh ~/hilserl-work          # HIL-SERL: clone at pinned commits, patch, install
-bash seminar-repo/conrft-sim/setup.sh gpu ~/conrft-sim-work  # ConRFT
+git clone https://github.com/yigitbatki/seminar.git && cd seminar
+bash cluster/setup.sh                                  # once, needs internet (e.g. on the login node)
+bash cluster/smoke.sh                                  # ~15 min check on the GPU
+bash cluster/run_queue.sh cluster/queues/cube_main.json
+bash cluster/analyze.sh                                # tables and figures (CPU)
+# or, with SLURM:  sbatch cluster/job.sbatch cluster/queues/cube_main.json
 ```
-HIL-SERL trains on a 6 GB laptop GPU; ConRFT's offline stage needs more than 6 GB of GPU memory.
+The queue files in `cluster/queues/` hold exactly the runs behind the results (`cube_main`, `peg_main`,
+`conrft_ablations`, `takeover_timing`); `cluster/robustness.sh` runs the robustness test. Details,
+requirements and troubleshooting: [`cluster/README.md`](cluster/README.md). For single runs without the
+queue, see `hilserl/README.md` and `conrft-sim/README.md`.
+
+### What was tested from a clean start
+On 2 January 2027 I cloned the repository fresh and ran `cluster/setup.sh` and a short queue
+(HIL-SERL, then ConRFT offline and online, each with evaluation) on a CPU-only Linux machine, with software
+rendering and a tiny stand-in for Octo. All three runs trained, saved checkpoints, were evaluated and finished. This checks the
+installation, demo recording, training, checkpoints, evaluation and queue logic. It does not check GPU speed or memory, or the real Octo-small download. All
+results were produced on Colab GPUs (L4/A100) with the same scripts underneath; the Colab notebooks were
+used throughout the project but not re-run from scratch after the last changes, and the cluster wrappers
+have not been run on a GPU cluster.
 
 ### Which notebook produced which result
 | Result in RESULTS.md | Notebook (experiment queue) |
@@ -119,6 +157,7 @@ and its Octo fork `cccedric/octo` @ `e454c7a`.
 | `conrft-sim/` | ConRFT (Octo-small backbone) on the shared task: `setup.sh` (pinned clones, `apply_patches.py`), resumable `run_conrft.sh`, `evaluate_conrft.py`, `octo_test.sh` and a Colab notebook. See `conrft-sim/README.md` |
 | `conrft-sim/report-runs/` | Colab notebooks for the follow-up ConRFT runs: online BC off or at 0.5, HG-DAgger, SFT start, no takeovers, and their extra seeds; a scrambled Octo (no pretraining); takeover timing |
 | `conrft-sim/octo_probe.py` | How well the cube or hole position can be read off Octo's embedding, pretrained vs scrambled |
+| `cluster/` | Setup, experiment queues, robustness and analysis scripts for a Linux GPU machine or cluster (no root), with an optional SLURM job; see `cluster/README.md` |
 | `results/` | `RESULTS.md` with all result tables and the paper-claim check; `figures/` with the analysis figures |
 | `report/` | `Report_analysis_colab.ipynb` (CPU runtime) and `report_analysis.py`: tables with confidence intervals, learning speed and figures from all finished runs in Google Drive. `Robustness_test_colab.ipynb` (GPU): the trained policies of both methods under changed light, camera, colors, action noise, a jumping target and new start positions |
 | `hilserl/cube_positions_from_demos.py` | Recovers each demo's cube position (run 2's demos predate seeded cubes), so ConRFT's demos can use the same 20 cubes |

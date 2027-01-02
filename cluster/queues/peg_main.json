@@ -1,0 +1,49 @@
+[
+ {
+  "RUN_NAME": "peg_s42",
+  "TASK": "peg_insert",
+  "TARGET_ENV_STEPS": 50000
+ },
+ {
+  "RUN_NAME": "peg_s43",
+  "TASK": "peg_insert",
+  "TARGET_ENV_STEPS": 50000,
+  "SEED": 43
+ },
+ {
+  "RUN_NAME": "peg_itv0",
+  "TASK": "peg_insert",
+  "TARGET_ENV_STEPS": 50000,
+  "INTERVENE_PROB": 0.0
+ },
+ {
+  "RUN_NAME": "conrft_peg_cal_s42",
+  "METHOD": "conrft",
+  "TASK": "peg_insert",
+  "STAGE": "pretrain",
+  "SEED": 42
+ },
+ {
+  "RUN_NAME": "conrft_peg_hil_s42",
+  "METHOD": "conrft",
+  "TASK": "peg_insert",
+  "INIT_FROM": "conrft_peg_cal_s42",
+  "SEED": 42,
+  "TARGET_ENV_STEPS": 50000
+ },
+ {
+  "RUN_NAME": "conrft_peg_cal_s43",
+  "METHOD": "conrft",
+  "TASK": "peg_insert",
+  "STAGE": "pretrain",
+  "SEED": 43
+ },
+ {
+  "RUN_NAME": "conrft_peg_hil_s43",
+  "METHOD": "conrft",
+  "TASK": "peg_insert",
+  "INIT_FROM": "conrft_peg_cal_s43",
+  "SEED": 43,
+  "TARGET_ENV_STEPS": 50000
+ }
+]

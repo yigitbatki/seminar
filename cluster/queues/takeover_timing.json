@@ -1,0 +1,86 @@
+[
+ {
+  "RUN_NAME": "pegw5_none_s42",
+  "TASK": "peg_insert",
+  "CUBE_RANGE": "wide",
+  "N_DEMOS": 5,
+  "TARGET_ENV_STEPS": 50000,
+  "SEED": 42,
+  "INTERVENE_PROB": 0.0
+ },
+ {
+  "RUN_NAME": "pegw5_stuck_s42",
+  "TASK": "peg_insert",
+  "CUBE_RANGE": "wide",
+  "N_DEMOS": 5,
+  "TARGET_ENV_STEPS": 50000,
+  "SEED": 42,
+  "INTERVENE_PROB": 0.5,
+  "TAKEOVER_WHEN": "stuck"
+ },
+ {
+  "RUN_NAME": "pegw5_random_s42",
+  "TASK": "peg_insert",
+  "CUBE_RANGE": "wide",
+  "N_DEMOS": 5,
+  "TARGET_ENV_STEPS": 50000,
+  "SEED": 42,
+  "INTERVENE_PROB": 0.5
+ },
+ {
+  "RUN_NAME": "pegw5_none_s43",
+  "TASK": "peg_insert",
+  "CUBE_RANGE": "wide",
+  "N_DEMOS": 5,
+  "TARGET_ENV_STEPS": 50000,
+  "SEED": 43,
+  "INTERVENE_PROB": 0.0
+ },
+ {
+  "RUN_NAME": "pegw5_stuck_s43",
+  "TASK": "peg_insert",
+  "CUBE_RANGE": "wide",
+  "N_DEMOS": 5,
+  "TARGET_ENV_STEPS": 50000,
+  "SEED": 43,
+  "INTERVENE_PROB": 0.5,
+  "TAKEOVER_WHEN": "stuck"
+ },
+ {
+  "RUN_NAME": "pegw5_random_s43",
+  "TASK": "peg_insert",
+  "CUBE_RANGE": "wide",
+  "N_DEMOS": 5,
+  "TARGET_ENV_STEPS": 50000,
+  "SEED": 43,
+  "INTERVENE_PROB": 0.5
+ },
+ {
+  "RUN_NAME": "pegw5_none_s44",
+  "TASK": "peg_insert",
+  "CUBE_RANGE": "wide",
+  "N_DEMOS": 5,
+  "TARGET_ENV_STEPS": 50000,
+  "SEED": 44,
+  "INTERVENE_PROB": 0.0
+ },
+ {
+  "RUN_NAME": "pegw5_stuck_s44",
+  "TASK": "peg_insert",
+  "CUBE_RANGE": "wide",
+  "N_DEMOS": 5,
+  "TARGET_ENV_STEPS": 50000,
+  "SEED": 44,
+  "INTERVENE_PROB": 0.5,
+  "TAKEOVER_WHEN": "stuck"
+ },
+ {
+  "RUN_NAME": "pegw5_random_s44",
+  "TASK": "peg_insert",
+  "CUBE_RANGE": "wide",
+  "N_DEMOS": 5,
+  "TARGET_ENV_STEPS": 50000,
+  "SEED": 44,
+  "INTERVENE_PROB": 0.5
+ }
+]
