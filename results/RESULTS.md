@@ -23,10 +23,10 @@ copies of its output.
 | Cube | ConRFT offline only, BC (SFT) | 3 | 14.3 ± 8.7 | 68.9 | – |
 | Cube | ConRFT offline only, Cal-QL + BC | 3 | 9.0 ± 3.5 | 70.2 | – |
 | Peg | HIL-SERL (50k online steps) | 2 | 100 ± 0 | 28.3 | 5.9k |
-| Peg | HIL-ConRFT (20k offline + 50k online) | 1 | 97 [92, 99] | 28.2 | 4.9k |
-| Peg | ConRFT offline only, Cal-QL + BC | 1 | 5 [2, 11] | 31.0 | – |
+| Peg | HIL-ConRFT (20k offline + 50k online) | 2 | 98.5 ± 2.1 (97 / 100) | 28.5 | 4.9k |
+| Peg | ConRFT offline only, Cal-QL + BC | 2 | 5.5 ± 0.7 (5 / 6) | 33.9 | – |
 
-HIL-ConRFT minus HIL-SERL on the cube: +8.7 points [−19.7, 37.0], so not conclusive with 3 seeds.
+HIL-ConRFT minus HIL-SERL: cube +8.7 points [−19.7, 37.0] (3 seeds each), peg −1.5 [−20.6, 17.6] (2 seeds each); neither is conclusive.
 
 ![Cube learning curves](figures/cube_learning.png)
 ![Peg learning curves](figures/peg_learning.png)
@@ -43,7 +43,7 @@ Policy-alone training success (last 20 episodes without a takeover), cube, mean 
 
 Hours of compute to reach 80%, offline training included: 0.75 (HIL-SERL) vs 3.10 (ConRFT),
 difference +2.35 h [2.05, 2.64]. On the peg ConRFT reached 80% slightly earlier in online steps
-(4.9k vs 6.7k / 5.1k) and never collapsed, while one HIL-SERL seed fell from 85% to 0% and recovered (1–2 seeds).
+(4.9k vs 5.9k, 2 seeds each) and never collapsed, while HIL-SERL seed 42 (with and without takeovers) fell from 85% to 0% and recovered.
 
 ![Short budgets](figures/short_budgets.png)
 
@@ -56,7 +56,8 @@ difference +2.35 h [2.05, 2.64]. On the peg ConRFT reached 80% slightly earlier 
 | start from SFT instead of Cal-ConRFT | 3 | 93.3 ± 5.0 | 33.4 | +3.0 [−8.3, 14.3] for Cal-QL: no measurable benefit |
 | Octo weights scrambled (no pretraining) | 2 | 32.0 ± 36.8 (58 / 6) | 59.9 | pretraining matters for online learning (2 seeds) |
 | no takeovers | 1 | 99 [95, 100] | 30.1 | no measurable benefit from takeovers (ceiling) |
-| peg: online BC weight 0 instead of 0.1 | 1 | 100 [96, 100] | 27.7 | no collapse without the online BC term |
+| peg: online BC weight 0 instead of 0.1 | 2 | 99.0 ± 1.4 (100 / 98) | 27.7 | BC 0.1 − none −0.5 [−9.5, 8.5]; no collapse without the online BC term |
+| peg: online BC weight 0.5 (the paper's value) instead of 0.1 | 1 | 99 [95, 100] | 29.1 | same as 0.1 |
 
 A linear probe (`conrft-sim/octo_probe.py`, 1000 start states) reads the cube position off both
 embeddings: median error 2.17 cm (pretrained Octo), 1.38 cm (scrambled), 15.28 cm (always guessing the centre).
@@ -71,7 +72,7 @@ badly scaled inputs rather than missing knowledge.
 |---|---|---|---|---|---|---|---|---|
 | ConRFT cube, mean of 3 | 96 | 8 | 95 | 1 | 29 | 94 | 72 | 59 |
 | HIL-SERL cube, mean of 3 | 88 | 71 | 86 | 60 | 37 | 90 | 63 | 55 |
-| ConRFT peg (1 seed) | 97 | 3 | 100 | 0 | 0 | 98 | 92 | 47 |
+| ConRFT peg (seed 42) | 97 | 3 | 100 | 0 | 0 | 98 | 92 | 47 |
 | HIL-SERL peg, mean of 2 | 100 | 93 | 100 | 98 | 5 | 100 | 100 | 92 |
 
 The frozen pretrained Octo did not make ConRFT more robust: light and floor changes nearly break it in
@@ -104,11 +105,11 @@ of random help (−5.9k [−9.2k, −2.7k]) at the same learning speed.
 | A pretrained VLA speeds up learning (ConRFT) | scrambled Octo 32% vs 97% (2 seeds) | yes |
 | ConRFT beats HIL-SERL at the same short budget (ConRFT: 96.3% vs 31.9%) | HIL-SERL ahead until ~15k steps, then level | no |
 | Cal-QL pretraining is a better start than SFT (ConRFT) | +3.0 [−8.3, 14.3] points | not shown |
-| The online BC term prevents collapse (ConRFT) | BC weight 0: 100%, no collapse (1 seed) | not supported |
+| The online BC term prevents collapse (ConRFT) | BC weight 0: 99%, no collapse below 20% (2 seeds; one dip to 50%, recovered) | not supported |
 | Human corrections are needed (both papers) | no measurable effect on final success (ceiling) | not shown |
 
 Side finding: the ConRFT paper gives an online BC weight of 0.5, while the authors' released training
-script uses 0.1. All my online ConRFT runs used 0.1, as in the released code.
+script uses 0.1. My online ConRFT runs used 0.1, as in the released code, except one peg run at 0.5 (99%).
 
 ## Limits
 - Simulation with two simple tasks and a scripted expert with noise instead of a human; the papers used
@@ -116,5 +117,4 @@ script uses 0.1. All my online ConRFT runs used 0.1, as in the released code.
 - 1–3 seeds per setting. Only the RL vs HG-DAgger comparison is conclusive over seeds.
 - The cube task is near the ceiling, so small benefits (Cal-QL, takeovers) cannot show.
 - Hours are GPU compute time in simulation and depend on the runtime, not robot time.
-- Pending: peg runs with online BC weight 0.5 and second peg seeds for ConRFT
-  (`conrft-sim/report-runs/ConRFT_E_peg_bc_weight.ipynb`) are still training.
+- The peg ConRFT comparisons have 2 seeds (BC weight 0.5: 1 seed).

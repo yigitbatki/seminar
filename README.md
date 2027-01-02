@@ -26,19 +26,19 @@ instead of on a real Franka arm, compare them on the same tasks, and test severa
    10 Hz control, online budget and 100 fixed test episodes for both methods; an update-to-data lock
    (`hilserl/utd_lock.patch`) so a fast GPU does not change the number of gradient updates per env step;
    checkpoints and replay buffers mirrored to Google Drive so a Colab disconnect only costs minutes.
-4. **Ran 39 training runs** (both methods, 1–3 seeds per setting), a robustness test of the finished
+4. **Ran 43 training runs** (both methods, 1–3 seeds per setting), a robustness test of the finished
    policies under 7 changed conditions, a linear probe of Octo's embedding, and an analysis script
    that computes all tables, confidence intervals and figures from the logs.
 
 ### Main findings (details and limits in [results/RESULTS.md](results/RESULTS.md))
 - Both methods solve both tasks: cube HIL-SERL 88 ± 12% vs HIL-ConRFT 96 ± 2% (3 seeds, difference not
-  conclusive), peg 100% vs 97%; both policies finish about twice as fast as the scripted expert.
+  conclusive), peg 100% vs 98.5% (2 seeds each); both policies finish about twice as fast as the scripted expert.
 - **Reproduced:** RL clearly beats HG-DAgger with the same data (+68 points [50, 86]); ConRFT's online
   stage lifts a weak offline policy (9% → 96%); pretrained Octo matters (scrambled weights: 32% vs 97%, 2 seeds).
 - **Not reproduced:** ConRFT's large lead over HIL-SERL at a short budget. In my runs HIL-SERL is ahead
   until about 15k online steps and the two are level afterwards; with offline training counted, HIL-SERL
   reaches 80% after 0.75 h vs 3.1 h.
-- **Not supported:** removing ConRFT's online BC term did not cause a collapse (1 seed); Cal-QL
+- **Not supported:** removing ConRFT's online BC term did not cause a collapse (2 seeds), and the paper's weight 0.5 gave the same result as the released code's 0.1; Cal-QL
   pretraining gave no measurable benefit over plain BC as a starting point.
 - ConRFT's frozen Octo features did not make it more robust: changed lighting or floor texture drop it
   to 0–14%, while HIL-SERL keeps 21–98%.
@@ -82,7 +82,7 @@ HIL-SERL trains on a 6 GB laptop GPU; ConRFT's offline stage needs more than 6 G
 | 3. Scrambled Octo and the embedding probe | `conrft-sim/report-runs/ConRFT_D_scrambled_octo.ipynb` (`conrft-sim/octo_probe.py`) |
 | 4. Robustness | `report/Robustness_test_colab.ipynb` |
 | 5. Takeover timing | `hilserl/report-runs/HILSERL_D_takeover_timing.ipynb` |
-| Online BC weight 0.5, second ConRFT peg seeds (still running) | `conrft-sim/report-runs/ConRFT_E_peg_bc_weight.ipynb` |
+| 1. ConRFT peg seed 43; 3. online BC weight 0 (seed 43) and 0.5 | `conrft-sim/report-runs/ConRFT_E_peg_bc_weight.ipynb` |
 | All tables and figures | `report/Report_analysis_colab.ipynb` (`report/report_analysis.py`) |
 
 Prepared but not run: `conrft-sim/report-runs/ConRFT_D_takeover_timing.ipynb` and
