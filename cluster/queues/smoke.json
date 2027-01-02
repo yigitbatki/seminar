@@ -1,0 +1,21 @@
+[
+ {
+  "RUN_NAME": "smoke_hilserl",
+  "TARGET_ENV_STEPS": 1000,
+  "EVAL_EPISODES": 5
+ },
+ {
+  "RUN_NAME": "smoke_conrft_cal",
+  "METHOD": "conrft",
+  "STAGE": "pretrain",
+  "PRETRAIN_STEPS": 200,
+  "EVAL_EPISODES": 5
+ },
+ {
+  "RUN_NAME": "smoke_conrft_hil",
+  "METHOD": "conrft",
+  "INIT_FROM": "smoke_conrft_cal",
+  "TARGET_ENV_STEPS": 500,
+  "EVAL_EPISODES": 5
+ }
+]

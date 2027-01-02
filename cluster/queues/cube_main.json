@@ -1,0 +1,77 @@
+[
+ {
+  "RUN_NAME": "u1_s42"
+ },
+ {
+  "RUN_NAME": "u1_s43",
+  "SEED": 43
+ },
+ {
+  "RUN_NAME": "u1_s44",
+  "SEED": 44
+ },
+ {
+  "RUN_NAME": "u1_itv0",
+  "INTERVENE_PROB": 0.0
+ },
+ {
+  "RUN_NAME": "conrft_sft_s42",
+  "METHOD": "conrft",
+  "STAGE": "pretrain",
+  "Q_WEIGHT": 0.0,
+  "BC_WEIGHT": 1.0,
+  "SEED": 42
+ },
+ {
+  "RUN_NAME": "conrft_cal_s42",
+  "METHOD": "conrft",
+  "STAGE": "pretrain",
+  "SEED": 42
+ },
+ {
+  "RUN_NAME": "conrft_sft_s43",
+  "METHOD": "conrft",
+  "STAGE": "pretrain",
+  "Q_WEIGHT": 0.0,
+  "BC_WEIGHT": 1.0,
+  "SEED": 43
+ },
+ {
+  "RUN_NAME": "conrft_cal_s43",
+  "METHOD": "conrft",
+  "STAGE": "pretrain",
+  "SEED": 43
+ },
+ {
+  "RUN_NAME": "conrft_sft_s44",
+  "METHOD": "conrft",
+  "STAGE": "pretrain",
+  "Q_WEIGHT": 0.0,
+  "BC_WEIGHT": 1.0,
+  "SEED": 44
+ },
+ {
+  "RUN_NAME": "conrft_cal_s44",
+  "METHOD": "conrft",
+  "STAGE": "pretrain",
+  "SEED": 44
+ },
+ {
+  "RUN_NAME": "conrft_hil_s42",
+  "METHOD": "conrft",
+  "INIT_FROM": "conrft_cal_s42",
+  "SEED": 42
+ },
+ {
+  "RUN_NAME": "conrft_hil_s43",
+  "METHOD": "conrft",
+  "INIT_FROM": "conrft_cal_s43",
+  "SEED": 43
+ },
+ {
+  "RUN_NAME": "conrft_hil_s44",
+  "METHOD": "conrft",
+  "INIT_FROM": "conrft_cal_s44",
+  "SEED": 44
+ }
+]

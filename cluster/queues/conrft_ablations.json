@@ -1,0 +1,108 @@
+[
+ {
+  "RUN_NAME": "conrft_hgdagger_s42",
+  "METHOD": "conrft",
+  "INIT_FROM": "conrft_sft_s42",
+  "SEED": 42,
+  "Q_WEIGHT": 0.0,
+  "BC_WEIGHT": 1.0,
+  "BC_DEMO_ONLY": true
+ },
+ {
+  "RUN_NAME": "conrft_hil_from_sft_s42",
+  "METHOD": "conrft",
+  "INIT_FROM": "conrft_sft_s42",
+  "SEED": 42
+ },
+ {
+  "RUN_NAME": "conrft_hgdagger_s43",
+  "METHOD": "conrft",
+  "INIT_FROM": "conrft_sft_s43",
+  "SEED": 43,
+  "Q_WEIGHT": 0.0,
+  "BC_WEIGHT": 1.0,
+  "BC_DEMO_ONLY": true
+ },
+ {
+  "RUN_NAME": "conrft_hil_from_sft_s43",
+  "METHOD": "conrft",
+  "INIT_FROM": "conrft_sft_s43",
+  "SEED": 43
+ },
+ {
+  "RUN_NAME": "conrft_hgdagger_s44",
+  "METHOD": "conrft",
+  "INIT_FROM": "conrft_sft_s44",
+  "SEED": 44,
+  "Q_WEIGHT": 0.0,
+  "BC_WEIGHT": 1.0,
+  "BC_DEMO_ONLY": true
+ },
+ {
+  "RUN_NAME": "conrft_hil_from_sft_s44",
+  "METHOD": "conrft",
+  "INIT_FROM": "conrft_sft_s44",
+  "SEED": 44
+ },
+ {
+  "RUN_NAME": "conrft_hil_itv0_s42",
+  "METHOD": "conrft",
+  "INIT_FROM": "conrft_cal_s42",
+  "INTERVENE_PROB": 0.0
+ },
+ {
+  "RUN_NAME": "conrft_cal_scrambled_s42",
+  "METHOD": "conrft",
+  "OCTO_INIT": "scrambled",
+  "STAGE": "pretrain",
+  "SEED": 42
+ },
+ {
+  "RUN_NAME": "conrft_hil_scrambled_s42",
+  "METHOD": "conrft",
+  "OCTO_INIT": "scrambled",
+  "INIT_FROM": "conrft_cal_scrambled_s42",
+  "SEED": 42
+ },
+ {
+  "RUN_NAME": "conrft_cal_scrambled_s43",
+  "METHOD": "conrft",
+  "OCTO_INIT": "scrambled",
+  "STAGE": "pretrain",
+  "SEED": 43
+ },
+ {
+  "RUN_NAME": "conrft_hil_scrambled_s43",
+  "METHOD": "conrft",
+  "OCTO_INIT": "scrambled",
+  "INIT_FROM": "conrft_cal_scrambled_s43",
+  "SEED": 43
+ },
+ {
+  "RUN_NAME": "conrft_peg_hil_bc0_s42",
+  "METHOD": "conrft",
+  "TASK": "peg_insert",
+  "INIT_FROM": "conrft_peg_cal_s42",
+  "SEED": 42,
+  "BC_WEIGHT": 0.0,
+  "TARGET_ENV_STEPS": 50000
+ },
+ {
+  "RUN_NAME": "conrft_peg_hil_bc0_s43",
+  "METHOD": "conrft",
+  "TASK": "peg_insert",
+  "INIT_FROM": "conrft_peg_cal_s43",
+  "SEED": 43,
+  "BC_WEIGHT": 0.0,
+  "TARGET_ENV_STEPS": 50000
+ },
+ {
+  "RUN_NAME": "conrft_peg_hil_bc05_s42",
+  "METHOD": "conrft",
+  "TASK": "peg_insert",
+  "INIT_FROM": "conrft_peg_cal_s42",
+  "SEED": 42,
+  "BC_WEIGHT": 0.5,
+  "TARGET_ENV_STEPS": 50000
+ }
+]
