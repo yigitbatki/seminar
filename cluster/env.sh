@@ -23,9 +23,9 @@ if [ "$MUJOCO_GL" = egl ] && [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ] \
 fi
 
 # GPU memory caps and replay-buffer sizes, chosen like the Colab notebooks do from the GPU and RAM.
-GPU_MEM_GB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 | awk '{print int($1/1024)}')
+GPU_MEM_GB=$( (nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null || true) | head -1 | awk '{print int($1/1024)}')
 RAM_GB=$(awk '/MemTotal/{print int($2/1024/1024)}' /proc/meminfo)
-[ -n "${SLURM_MEM_PER_NODE:-}" ] && RAM_GB=$(( SLURM_MEM_PER_NODE / 1024 ))
+if [ -n "${SLURM_MEM_PER_NODE:-}" ]; then RAM_GB=$(( SLURM_MEM_PER_NODE / 1024 )); fi
 export GPU_MEM_GB=${GPU_MEM_GB:-0} RAM_GB
 if [ "$GPU_MEM_GB" -ge 39 ]; then LF=.5; AF=.3; else LF=.55; AF=.35; fi
 export LEARNER_FRAC=${LEARNER_FRAC:-$LF} ACTOR_FRAC=${ACTOR_FRAC:-$AF}
